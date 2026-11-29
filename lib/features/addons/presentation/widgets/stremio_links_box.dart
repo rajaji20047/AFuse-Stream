@@ -142,7 +142,7 @@ class _StremioLinksBoxState extends ConsumerState<StremioLinksBox> {
       stremioLinksProvider(stremioLinksKey(widget.request)),
     );
     final theme = Theme.of(context);
-    final links = linksAsync.valueOrNull;
+    final links = linksAsync.asData?.value;
     final hasLinks = links != null && links.isNotEmpty;
     return SourceSectionCard(
       icon: Icons.play_circle_outline_rounded,
