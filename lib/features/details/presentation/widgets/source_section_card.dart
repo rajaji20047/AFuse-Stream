@@ -25,6 +25,7 @@ class SourceSectionCard extends StatelessWidget {
     required this.child,
     this.badge,
     this.trailing,
+    this.onHeaderTap,
     this.compact = false,
     this.showHeader = true,
     this.minHeight,
@@ -44,6 +45,11 @@ class SourceSectionCard extends StatelessWidget {
 
   /// Optional controls at the far end of the header row.
   final Widget? trailing;
+
+  /// Tapping the header runs this, if given. A card whose content is
+  /// collapsible passes its toggle here so the whole header row is the
+  /// affordance, not just a trailing chevron.
+  final VoidCallback? onHeaderTap;
 
   /// Drops the container and enlarges the header, for a caller that is already
   /// inside a padded panel of its own. The desktop hero uses this.
@@ -101,7 +107,7 @@ class SourceSectionCard extends StatelessWidget {
   }
 
   Widget _header(BuildContext context, ColorScheme cs) {
-    return Padding(
+    final header = Padding(
       padding: compact
           ? EdgeInsets.zero
           : const EdgeInsets.symmetric(horizontal: gutter),
@@ -139,6 +145,13 @@ class SourceSectionCard extends StatelessWidget {
           ?trailing,
         ],
       ),
+    );
+    final onTap = onHeaderTap;
+    if (onTap == null) return header;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: header,
     );
   }
 }

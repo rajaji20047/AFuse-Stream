@@ -3,9 +3,11 @@
 /// Shown only when a Stremio stream add-on is installed (the details page
 /// shows the merged "Sources" card instead when there is none). The links
 /// are asked for in the background while the page is open, ranked the way
-/// the sources sheet ranks them, and a tap plays straight away — no sheet
-/// in between for the first few. More than [kVisibleLinks] and a "View all"
-/// row opens the full sheet for the rest.
+/// the sources sheet ranks them.
+///
+/// The box stays collapsed to one header row — title, link count, and a
+/// chevron — until the header is tapped. Expanding it lists every link,
+/// and a tap on a row plays straight away.
 library;
 
 import 'package:flutter/material.dart';
@@ -17,10 +19,6 @@ import '../../../../core/addons/models/addon_stream_source.dart';
 import '../../../../core/domain/entity/multimedia_item.dart';
 import '../../../details/presentation/widgets/source_section_card.dart';
 import '../addon_direct_play.dart';
-import '../addon_sources_sheet.dart';
-
-/// How many links the box shows before a "View all" row.
-const int kStremioLinksVisible = 5;
 
 /// The links fetch's key: the request by value, so a page that rebuilds
 /// with an equal request asks nothing again.
@@ -82,7 +80,7 @@ final stremioLinksProvider = FutureProvider.autoDispose
   return rankAddonStreams(playable, title: key.title, year: key.year);
 });
 
-class StremioLinksBox extends ConsumerWidget {
+class StremioLinksBox extends ConsumerStatefulWidget {
   const StremioLinksBox({
     super.key,
     required this.item,
@@ -102,6 +100,15 @@ class StremioLinksBox extends ConsumerWidget {
 
   final bool compact;
 
+  @override
+  ConsumerState<StremioLinksBox> createState() => _StremioLinksBoxState();
+}
+
+class _StremioLinksBoxState extends ConsumerState<StremioLinksBox> {
+  /// Collapsed by default: one header row. The header tap expands the box
+  /// to list every link, and the user picks one from there.
+  bool _expanded = false;
+
   Future<void> _play(
     BuildContext context,
     WidgetRef ref,
@@ -111,34 +118,38 @@ class StremioLinksBox extends ConsumerWidget {
     await playAddonLinks(
       context,
       ref,
-      item: item,
-      request: request,
+      item: widget.item,
+      request: widget.request,
       links: links,
       selected: selected,
-      episode: episode,
-    );
-  }
-
-  void _viewAll(BuildContext context) {
-    AddonSourcesSheet.open(
-      context,
-      item: item,
-      request: request,
-      episode: episode,
-      merged: true,
+      episode: widget.episode,
     );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final linksAsync = ref.watch(
-      stremioLinksProvider(stremioLinksKey(request)),
+      stremioLinksProvider(stremioLinksKey(widget.request)),
     );
     final theme = Theme.of(context);
+    final links = linksAsync.valueOrNull;
+    final hasLinks = links != null && links.isNotEmpty;
     return SourceSectionCard(
       icon: Icons.play_circle_outline_rounded,
       title: 'Stremio links',
-      compact: compact,
+      compact: widget.compact,
+      badge: hasLinks ? SourceSectionBadge(label: '${links.length}') : null,
+      trailing: hasLinks
+          ? Icon(
+              _expanded
+                  ? Icons.expand_less_rounded
+                  : Icons.expand_more_rounded,
+              color: theme.colorScheme.primary,
+            )
+          : null,
+      onHeaderTap: hasLinks
+          ? () => setState(() => _expanded = !_expanded)
+          : null,
       child: linksAsync.when(
         loading: () => const Padding(
           padding: EdgeInsets.symmetric(vertical: 12),
@@ -161,22 +172,14 @@ class StremioLinksBox extends ConsumerWidget {
               ),
             );
           }
-          final visible = links.take(kStremioLinksVisible).toList();
-          final rest = links.length - visible.length;
+          if (!_expanded) return const SizedBox.shrink();
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final link in visible)
+              for (final link in links)
                 _LinkRow(
                   link: link,
                   onTap: () => _play(context, ref, links, link),
-                ),
-              if (rest > 0)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('View all ${links.length} links'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => _viewAll(context),
                 ),
             ],
           );
@@ -202,7 +205,12 @@ class _LinkRow extends StatelessWidget {
       if (size != null) size,
     ].join(' · ');
     return ListTile(
-      contentPadding: EdgeInsets.zero,
+      // The card's content bleeds to its edge while the header is inset by
+      // the card gutter, so the rows take the same gutter or the text sits
+      // flush against the card's border.
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: SourceSectionCard.gutter,
+      ),
       leading: Icon(
         link.isTorrent
             ? Icons.download_rounded
