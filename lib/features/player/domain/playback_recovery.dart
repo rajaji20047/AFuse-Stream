@@ -101,13 +101,14 @@ const Duration kTorrentStallRecoverAfter = Duration(minutes: 3);
 /// [afterSeek] is whether the stall began with a seek, which gets
 /// [kStallNudgeAfterSeek] and [kStallRecoverAfterSeek] for its refill.
 ///
-/// [adaptive] is HLS or DASH, which never get the nudge. Its seek to the
-/// frozen place makes libVLC restart every stream at the playhead's segment,
-/// throwing away the read-ahead: 4.6-5.0 MB per stall in every Part 1 and
-/// Part 2 run, on every platform. Predictive then chooses a rendition from
-/// the emptied buffer, a rung lower, and the seek lands up to a segment early
-/// (Raja's research, 2026-10-15). A stall that ends needs nothing:
-/// libVLC's own download carries on when the data does.
+/// HLS and DASH once never got the nudge, on the assumption that libVLC's
+/// own download carries on when the data does. On the streams in the field
+/// it does not: every buffering event sat black for ~20 s (VLC-only; MPV,
+/// which nudges, recovers), so the nudge now fires for adaptive too. The
+/// only guard is [arriving]: when nothing is arriving there is no refill
+/// in flight to throw away, and the seek's read-ahead cost (4.6-5.0 MB per
+/// stall, a rung lower — Raja's research, 2026-10-15) is cheaper than a
+/// black screen.
 StallAction stallActionFor({
   required Duration stalledFor,
   required bool hadFrames,
@@ -115,7 +116,6 @@ StallAction stallActionFor({
   Duration recoverAfter = kStallRecoverAfter,
   bool arriving = false,
   bool afterSeek = false,
-  bool adaptive = false,
 }) {
   var giveUpAfter = recoverAfter;
   if (afterSeek && giveUpAfter < kStallRecoverAfterSeek) {
@@ -130,7 +130,7 @@ StallAction stallActionFor({
   // Nothing has been decoded yet, so there is no position to seek back to and
   // no demuxer to unstick. Waiting out the deadline is the only move.
   if (!hadFrames) return StallAction.none;
-  if (arriving || adaptive) return StallAction.none;
+  if (arriving) return StallAction.none;
   final nudgeAfter = afterSeek ? kStallNudgeAfterSeek : kStallNudgeAfter;
   if (stalledFor >= nudgeAfter && lastAction == StallAction.none) {
     return StallAction.nudge;

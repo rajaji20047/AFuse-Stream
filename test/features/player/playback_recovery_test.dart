@@ -734,21 +734,23 @@ void main() {
   });
 
   group('HLS and DASH stalls', () {
-    StallAction adaptive(int seconds, {bool afterSeek = false}) =>
+    // HLS and DASH once never got the nudge; they now nudge like any
+    // stream (see stallActionFor), because libVLC does not reliably
+    // self-recover on them.
+    StallAction stall(int seconds, {bool afterSeek = false}) =>
         stallActionFor(
           stalledFor: Duration(seconds: seconds),
           hadFrames: true,
           lastAction: StallAction.none,
           afterSeek: afterSeek,
-          adaptive: true,
         );
 
-    test('get no nudge, and reach recovery at 25 s, or 40 s after a seek', () {
-      expect(adaptive(10), StallAction.none);
-      expect(adaptive(24), StallAction.none);
-      expect(adaptive(25), StallAction.recover);
-      expect(adaptive(25, afterSeek: true), StallAction.none);
-      expect(adaptive(40, afterSeek: true), StallAction.recover);
+    test('nudge at 10 s, and reach recovery at 25 s, or 40 s after a seek', () {
+      expect(stall(10), StallAction.nudge);
+      expect(stall(24), StallAction.nudge);
+      expect(stall(25), StallAction.recover);
+      expect(stall(25, afterSeek: true), StallAction.nudge);
+      expect(stall(40, afterSeek: true), StallAction.recover);
     });
 
     test('bytes still arriving are the demuxer\'s for HLS and DASH, and the '

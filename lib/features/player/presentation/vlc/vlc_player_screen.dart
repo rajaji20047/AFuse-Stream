@@ -3985,8 +3985,6 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
           : kStallRecoverAfter,
       arriving: _bytesArriving,
       afterSeek: afterSeek,
-      // HLS and DASH get no nudge (plan note 3).
-      adaptive: _adaptive,
     );
     switch (action) {
       case StallAction.none:
