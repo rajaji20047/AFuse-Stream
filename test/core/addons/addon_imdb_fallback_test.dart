@@ -98,6 +98,80 @@ void main() {
       expect(asked.any((a) => a.contains('tt30395619')), isTrue);
     });
   });
+
+  group('IMDb fallback for bare TMDB ids', () {
+    ManagedAddon streamAddon() {
+      final manifest = AddonManifest.fromJson(const {
+        'id': 'tmdb-streams',
+        'name': 'TMDB Streams',
+        'version': '1',
+        'types': ['movie', 'series', 'other'],
+        'resources': [
+          {
+            'name': 'stream',
+            'types': ['movie', 'series', 'other'],
+          },
+        ],
+      });
+      return ManagedAddon(
+        manifestUrl: 'https://streams.example/manifest.json',
+        manifest: manifest,
+        addedAt: DateTime(2024),
+      );
+    }
+
+    test('empty tmdb answer still yields links via resolved IMDb', () async {
+      final asked = <String>[];
+      final client = _FakeClient(
+        onStreams: (addon, type, id) async {
+          asked.add('$type/$id');
+          if (id.startsWith('tmdb:')) return const [];
+          if (id.startsWith('tt')) {
+            return [
+              AddonStreamSource.fromJson(
+                const {
+                  'name': 'Shawshank 1080p',
+                  'url': 'https://cdn.example/shawshank.mp4',
+                },
+                addonId: 'tmdb-streams',
+                addonName: 'TMDB Streams',
+              ),
+            ];
+          }
+          return const [];
+        },
+        onImdb: ({required title, type, year, cancelToken}) async =>
+            'tt0111161',
+      );
+
+      final service = AddonStreamService(
+        client,
+        addonBudget: const Duration(seconds: 5),
+        requestTimeout: const Duration(seconds: 3),
+      );
+
+      AddonStreamProgress? last;
+      await for (final snap in service.resolve(
+        addons: [streamAddon()],
+        request: const AddonStreamRequest(
+          type: 'movie',
+          contentId: 'tmdb:278',
+          tmdbId: 278,
+          title: 'The Shawshank Redemption',
+          year: 1994,
+        ),
+      )) {
+        last = snap;
+      }
+
+      expect(last, isNotNull);
+      expect(last!.streams, hasLength(1));
+      expect(last.statuses.single.outcome, AddonQueryOutcome.links);
+      // The bare tmdb id is tried, but the resolved IMDb id is the one
+      // that produces links for IMDb-centric add-ons.
+      expect(asked.any((a) => a.contains('tt0111161')), isTrue);
+    });
+  });
 }
 
 typedef _StreamsHandler = Future<List<AddonStreamSource>> Function(

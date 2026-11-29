@@ -32,7 +32,8 @@ class AddonStreamRequest {
   final int? tmdbId;
 
   /// Display title, used to resolve an IMDb id when the content id is an
-  /// opaque scraper token (`cnc:…`) that returns empty `/stream` lists.
+  /// opaque scraper token (`cnc:…`) or a bare TMDB id (`tmdb:…`) that
+  /// returns empty `/stream` lists.
   final String? title;
 
   /// Release year hint for the Cinemeta title → IMDb lookup.
@@ -89,6 +90,15 @@ class AddonStreamRequest {
     if (id.startsWith('anidb:')) return false;
     if (id.startsWith('tvdb:')) return false;
     return true; // cnc:, provider-local, …
+  }
+
+  /// True when the content id is a bare TMDB id (`tmdb:123`). It is a
+  /// universal id, so it is not opaque — but it carries no IMDb id, and the
+  /// IMDb-centric stream add-ons answer only `tt…`. It needs the same
+  /// Cinemeta title lookup as an opaque token.
+  bool get hasTmdbContentId {
+    final id = contentId.trim().toLowerCase();
+    return id.startsWith('tmdb:');
   }
 
   /// Ordered id candidates, following ARVIO's strategy with one fix:
@@ -256,12 +266,14 @@ class AddonStreamService {
       return;
     }
 
-    // Scraper-bridge titles often arrive with only a cnc: token. Resolve an
-    // IMDb id from the title (Cinemeta, cached) so every stream add-on has a
-    // universal id to answer — same path Stremio/Nuvio effectively take.
+    // Scraper-bridge titles often arrive with only a cnc: token, and TMDB
+    // catalog titles with only a tmdb: id. Neither carries an IMDb id, so
+    // resolve one from the title (Cinemeta, cached) so every stream add-on
+    // has a universal id to answer — same path Stremio/Nuvio effectively
+    // take.
     var effective = request;
     if ((effective.imdbId == null || effective.imdbId!.isEmpty) &&
-        effective.hasOpaqueContentId &&
+        (effective.hasOpaqueContentId || effective.hasTmdbContentId) &&
         (effective.title != null && effective.title!.trim().isNotEmpty)) {
       try {
         final resolved = await _client.resolveImdbId(
