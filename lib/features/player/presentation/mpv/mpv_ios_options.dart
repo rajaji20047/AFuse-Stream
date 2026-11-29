@@ -557,37 +557,52 @@ String videoOutputPresetToneMapping(
   return effective == VideoOutputPreset.sdrToneMapped ? 'bt.2390' : 'clip';
 }
 
-/// The Video panel's PICTURE sliders as mpv properties (v9).
+/// The Video panel's PICTURE sliders as mpv properties (v9, +gamma/hue/
+/// sharpen).
 ///
-/// Each slider is −50…+50 and maps one-to-one onto mpv's own
-/// `brightness` / `contrast` / `saturation` (−100…100, 0 = untouched),
-/// held to the slider's range. Hardware path (PiP setting OFF): the
-/// OpenGL renderer applies them itself. Software path (PiP setting ON):
-/// mpv's software renderer ignores them, so TextureSW.swift reads the
-/// same three properties every frame and applies the same maths to the
-/// frame it hands Flutter and the PiP window. Pure, so it is unit-tested.
+/// Brightness, contrast, saturation, gamma and hue are each −50…+50 and
+/// map one-to-one onto mpv's own properties (−100…100, 0 = untouched),
+/// held to the slider's range; sharpen is −5…+5 (mpv's `sharpen` range).
+/// Hardware path (PiP setting OFF): the OpenGL renderer applies them
+/// itself. Software path (PiP setting ON): mpv's software renderer
+/// ignores them, so TextureSW.swift reads the same three properties
+/// every frame and applies the same maths to the frame it hands Flutter
+/// and the PiP window — gamma, hue and sharpen are hardware-path only
+/// until TextureSW mirrors them too. Pure, so it is unit-tested.
 Map<String, String> pictureOptions({
   required int brightness,
   required int contrast,
   required int saturation,
+  required int gamma,
+  required int hue,
+  required int sharpen,
 }) => <String, String>{
   'brightness': '${clampPictureValue(brightness)}',
   'contrast': '${clampPictureValue(contrast)}',
   'saturation': '${clampPictureValue(saturation)}',
+  'gamma': '${clampPictureValue(gamma)}',
+  'hue': '${clampPictureValue(hue)}',
+  'sharpen': '${clampSharpenValue(sharpen)}',
 };
 
-/// Applies the PICTURE sliders to a player's mpv instance (v9).
-/// Best-effort, like the other option appliers.
+/// Applies the PICTURE sliders to a player's mpv instance (v9, +gamma/
+/// hue/sharpen). Best-effort, like the other option appliers.
 Future<void> applyPictureOptions(
   NativePlayer platform, {
   required int brightness,
   required int contrast,
   required int saturation,
+  required int gamma,
+  required int hue,
+  required int sharpen,
 }) async {
   final options = pictureOptions(
     brightness: brightness,
     contrast: contrast,
     saturation: saturation,
+    gamma: gamma,
+    hue: hue,
+    sharpen: sharpen,
   );
   for (final entry in options.entries) {
     try {

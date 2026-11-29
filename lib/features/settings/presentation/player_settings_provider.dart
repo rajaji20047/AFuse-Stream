@@ -324,6 +324,14 @@ class PlayerSettings {
   final int pictureContrast;
   final int pictureSaturation;
 
+  /// The Video panel's PICTURE sliders for gamma and hue (each −50…+50)
+  /// and sharpen (−5…+5, mpv's `sharpen` range) — the three mpv
+  /// properties mpvFlux's filter presets drive beside the v9 three.
+  /// 0 by default, global, applied the same way (see `pictureOptions`).
+  final int pictureGamma;
+  final int pictureHue;
+  final int pictureSharpen;
+
   /// Whether the next episode starts on its own when one ends (v7): a 5 s
   /// "Next episode" card with Play now and Cancel. Off: the episode just
   /// ends, with Next episode on the ended card. Default on.
@@ -467,6 +475,9 @@ class PlayerSettings {
     this.pictureBrightness = 0,
     this.pictureContrast = 0,
     this.pictureSaturation = 0,
+    this.pictureGamma = 0,
+    this.pictureHue = 0,
+    this.pictureSharpen = 0,
     this.autoPlayNextEpisode = true,
     this.bufferOverrideMb,
     this.maxVolumePercent = 200,
@@ -526,6 +537,9 @@ class PlayerSettings {
     int? pictureBrightness,
     int? pictureContrast,
     int? pictureSaturation,
+    int? pictureGamma,
+    int? pictureHue,
+    int? pictureSharpen,
     bool? autoPlayNextEpisode,
     int? bufferOverrideMb,
     bool clearBufferOverride = false,
@@ -592,6 +606,9 @@ class PlayerSettings {
       pictureBrightness: pictureBrightness ?? this.pictureBrightness,
       pictureContrast: pictureContrast ?? this.pictureContrast,
       pictureSaturation: pictureSaturation ?? this.pictureSaturation,
+      pictureGamma: pictureGamma ?? this.pictureGamma,
+      pictureHue: pictureHue ?? this.pictureHue,
+      pictureSharpen: pictureSharpen ?? this.pictureSharpen,
       autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
       bufferOverrideMb: clearBufferOverride
           ? null
@@ -970,6 +987,15 @@ class PlayerSettingsNotifier extends _$PlayerSettingsNotifier {
       ),
       pictureSaturation: clampPictureValue(
         storage.getPlayerSetting<int>(kPictureSaturationKey),
+      ),
+      pictureGamma: clampPictureValue(
+        storage.getPlayerSetting<int>(kPictureGammaKey),
+      ),
+      pictureHue: clampPictureValue(
+        storage.getPlayerSetting<int>(kPictureHueKey),
+      ),
+      pictureSharpen: clampSharpenValue(
+        storage.getPlayerSetting<int>(kPictureSharpenKey),
       ),
       autoPlayNextEpisode: autoPlayNextEpisode,
       bufferOverrideMb: bufferOverrideMb,
@@ -1508,6 +1534,27 @@ class PlayerSettingsNotifier extends _$PlayerSettingsNotifier {
     _update((PlayerSettings c) => c.copyWith(pictureSaturation: v));
   }
 
+  /// One of the Video panel's PICTURE sliders, −50…+50.
+  Future<void> setPictureGamma(int value) async {
+    final v = clampPictureValue(value);
+    await _repository.setPlayerSetting(kPictureGammaKey, v);
+    _update((PlayerSettings c) => c.copyWith(pictureGamma: v));
+  }
+
+  /// One of the Video panel's PICTURE sliders, −50…+50.
+  Future<void> setPictureHue(int value) async {
+    final v = clampPictureValue(value);
+    await _repository.setPlayerSetting(kPictureHueKey, v);
+    _update((PlayerSettings c) => c.copyWith(pictureHue: v));
+  }
+
+  /// The Video panel's Sharpen slider, −5…+5 (mpv's `sharpen` range).
+  Future<void> setPictureSharpen(int value) async {
+    final v = clampSharpenValue(value);
+    await _repository.setPlayerSetting(kPictureSharpenKey, v);
+    _update((PlayerSettings c) => c.copyWith(pictureSharpen: v));
+  }
+
   Future<void> setPreferredSourceLanguage(SourceLanguage language) async {
     await _repository.setPlayerSetting(
       kPreferredSourceLanguageKey,
@@ -1666,6 +1713,9 @@ class PlayerSettingsNotifier extends _$PlayerSettingsNotifier {
 const String kPictureBrightnessKey = 'player_picture_brightness';
 const String kPictureContrastKey = 'player_picture_contrast';
 const String kPictureSaturationKey = 'player_picture_saturation';
+const String kPictureGammaKey = 'player_picture_gamma';
+const String kPictureHueKey = 'player_picture_hue';
+const String kPictureSharpenKey = 'player_picture_sharpen';
 
 /// The PICTURE sliders' range (v9): −50…+50.
 const int kPictureMin = -50;
@@ -1676,6 +1726,17 @@ const int kPictureMax = 50;
 int clampPictureValue(num? value) {
   if (value == null || value.isNaN) return 0;
   return value.round().clamp(kPictureMin, kPictureMax);
+}
+
+/// The Sharpen slider's range: −5…+5 (mpv's `sharpen` property range).
+const int kSharpenMin = -5;
+const int kSharpenMax = 5;
+
+/// A stored or dragged Sharpen value held to its range; null (never set)
+/// and anything that is not a number is 0, the untouched picture.
+int clampSharpenValue(num? value) {
+  if (value == null || value.isNaN) return 0;
+  return value.round().clamp(kSharpenMin, kSharpenMax);
 }
 
 /// What a stored `player_video_output_preset` means from v9 on, where the

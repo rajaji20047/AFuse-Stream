@@ -73,6 +73,9 @@ const Set<String> kSyncedSettingKeys = <String>{
   'player_picture_brightness',
   'player_picture_contrast',
   'player_picture_saturation',
+  'player_picture_gamma',
+  'player_picture_hue',
+  'player_picture_sharpen',
   // Subtitles and audio.
   'player_subtitle_default',
   'player_audio_language',

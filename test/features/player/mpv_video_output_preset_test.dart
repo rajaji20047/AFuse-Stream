@@ -174,27 +174,66 @@ void main() {
 
   group('pictureOptions (the PICTURE sliders)', () {
     test('each slider is its own mpv property, one to one', () {
-      expect(pictureOptions(brightness: 10, contrast: -20, saturation: 30), {
-        'brightness': '10',
-        'contrast': '-20',
-        'saturation': '30',
-      });
+      expect(
+        pictureOptions(
+          brightness: 10,
+          contrast: -20,
+          saturation: 30,
+          gamma: 5,
+          hue: -15,
+          sharpen: 3,
+        ),
+        {
+          'brightness': '10',
+          'contrast': '-20',
+          'saturation': '30',
+          'gamma': '5',
+          'hue': '-15',
+          'sharpen': '3',
+        },
+      );
     });
 
     test('zero is mpv untouched', () {
-      expect(pictureOptions(brightness: 0, contrast: 0, saturation: 0), {
-        'brightness': '0',
-        'contrast': '0',
-        'saturation': '0',
-      });
+      expect(
+        pictureOptions(
+          brightness: 0,
+          contrast: 0,
+          saturation: 0,
+          gamma: 0,
+          hue: 0,
+          sharpen: 0,
+        ),
+        {
+          'brightness': '0',
+          'contrast': '0',
+          'saturation': '0',
+          'gamma': '0',
+          'hue': '0',
+          'sharpen': '0',
+        },
+      );
     });
 
-    test('values are held to -50…+50', () {
-      expect(pictureOptions(brightness: 90, contrast: -90, saturation: 51), {
-        'brightness': '50',
-        'contrast': '-50',
-        'saturation': '50',
-      });
+    test('values are held to -50…+50 (sharpen to -5…+5)', () {
+      expect(
+        pictureOptions(
+          brightness: 90,
+          contrast: -90,
+          saturation: 51,
+          gamma: 90,
+          hue: -90,
+          sharpen: 9,
+        ),
+        {
+          'brightness': '50',
+          'contrast': '-50',
+          'saturation': '50',
+          'gamma': '50',
+          'hue': '-50',
+          'sharpen': '5',
+        },
+      );
     });
 
     test('clampPictureValue: range, rounding and junk', () {
@@ -205,6 +244,16 @@ void main() {
       expect(clampPictureValue(-1000), -50);
       expect(clampPictureValue(1000), 50);
       expect(clampPictureValue(double.nan), 0);
+    });
+
+    test('clampSharpenValue: -5…+5, rounding and junk', () {
+      expect(kSharpenMin, -5);
+      expect(kSharpenMax, 5);
+      expect(clampSharpenValue(null), 0);
+      expect(clampSharpenValue(2.4), 2);
+      expect(clampSharpenValue(-100), -5);
+      expect(clampSharpenValue(100), 5);
+      expect(clampSharpenValue(double.nan), 0);
     });
 
     test('the value label shows a sign only above zero', () {

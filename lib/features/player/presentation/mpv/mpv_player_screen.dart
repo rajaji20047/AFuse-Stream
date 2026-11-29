@@ -1559,8 +1559,9 @@ class _MpvPlayerScreenState extends ConsumerState<MpvPlayerScreen>
   }
 
   /// Applies the Video panel's PICTURE sliders to the live mpv instance
-  /// (v9): mpv's own brightness / contrast / saturation. Called on every
-  /// drag tick, so the picture follows the thumb.
+  /// (v9, +gamma/hue/sharpen): mpv's own brightness / contrast /
+  /// saturation / gamma / hue / sharpen. Called on every drag tick, so
+  /// the picture follows the thumb.
   Future<void> _applyPicture(PictureValues values) async {
     try {
       final platform = _player.platform;
@@ -1570,6 +1571,9 @@ class _MpvPlayerScreenState extends ConsumerState<MpvPlayerScreen>
         brightness: values.brightness,
         contrast: values.contrast,
         saturation: values.saturation,
+        gamma: values.gamma,
+        hue: values.hue,
+        sharpen: values.sharpen,
       );
     } catch (_) {
       // A slider failing to apply must never break playback.
@@ -2486,6 +2490,9 @@ class _MpvPlayerScreenState extends ConsumerState<MpvPlayerScreen>
           brightness: settings.pictureBrightness,
           contrast: settings.pictureContrast,
           saturation: settings.pictureSaturation,
+          gamma: settings.pictureGamma,
+          hue: settings.pictureHue,
+          sharpen: settings.pictureSharpen,
         );
       }
     }
@@ -2512,6 +2519,9 @@ class _MpvPlayerScreenState extends ConsumerState<MpvPlayerScreen>
           brightness: settings.pictureBrightness,
           contrast: settings.pictureContrast,
           saturation: settings.pictureSaturation,
+          gamma: settings.pictureGamma,
+          hue: settings.pictureHue,
+          sharpen: settings.pictureSharpen,
         );
         if (software && renderSize != null) {
           await _applyFastSoftwareScaler(iosPlatform);
