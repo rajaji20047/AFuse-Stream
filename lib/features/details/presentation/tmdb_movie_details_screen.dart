@@ -30,6 +30,12 @@ import 'widgets/movie_production_companies.dart';
 import 'widgets/movie_seasons_list.dart';
 import 'widgets/episode_picker_sheet.dart';
 import '../../sources/presentation/plugin_sources_sheet.dart';
+import 'package:raja/core/addons/data/addon_repository.dart';
+import 'package:raja/core/addons/data/addon_stream_service.dart';
+import 'package:raja/core/domain/entity/multimedia_item.dart';
+import 'package:raja/features/addons/presentation/addon_sources_sheet.dart';
+import 'package:raja/features/addons/presentation/widgets/stremio_links_box.dart';
+import 'package:raja/features/addons/presentation/widgets/stremio_sources_card.dart';
 import '../../../../shared/widgets/thumbnail_error_placeholder.dart';
 import '../../../../shared/widgets/shimmer_placeholder.dart';
 
@@ -131,6 +137,94 @@ class _TmdbMovieDetailsScreenState
       seasons: seasons,
       target: data,
       source: widget.source,
+    );
+  }
+
+  /// The first episode of the first (non-specials) season — what the
+  /// Stremio card shows and fetches for a series, the way the addon
+  /// screen's card shows its title's first video. Null for a movie.
+  ({int season, int episode})? _firstEpisode(TmdbDetails data) {
+    if (widget.mediaType == 'movie') return null;
+    final numbers = <int>[
+      for (final s in data.seasons)
+        if (s.seasonNumber > 0) s.seasonNumber,
+    ];
+    if (numbers.isEmpty) numbers.add(1);
+    numbers.sort();
+    return (season: numbers.first, episode: 1);
+  }
+
+  /// The stream request for this title — the ids the Stremio add-ons are
+  /// asked with, shared by the link box and the sources sheet.
+  AddonStreamRequest _stremioRequest(TmdbDetails data, bool isMovie) {
+    final first = _firstEpisode(data);
+    final tmdbId = data.tmdbId;
+    return AddonStreamRequest(
+      type: isMovie ? 'movie' : 'series',
+      contentId: tmdbId != null ? 'tmdb:$tmdbId' : (data.imdbId ?? ''),
+      season: first?.season,
+      episode: first?.episode,
+      imdbId: data.imdbId,
+      tmdbId: tmdbId,
+      title: data.title,
+      year: data.year,
+    );
+  }
+
+
+  /// Stremio's sources for this title, the old method: the merged "Sources"
+  /// card, the same one the addon screen shows — "Find sources" for a
+  /// movie, "Find sources: S1 E1" for a series — and the tap fetches the
+  /// title's links from every installed source, Stremio add-ons included.
+  /// A series goes straight to its first episode, no picker first.
+  void _openStremioSources(TmdbDetails data, bool isMovie) {
+    final first = _firstEpisode(data);
+    AddonSourcesSheet.open(
+      context,
+      item: data,
+      request: _stremioRequest(data, isMovie),
+      episode: first == null
+          ? null
+          : Episode(
+              name: '',
+              url: '',
+              season: first.season,
+              episode: first.episode,
+            ),
+      merged: true,
+    );
+  }
+
+  /// The Stremio block for this title: the link box when a stream add-on
+  /// is installed, the merged "Sources" card when there is none.
+  Widget _stremioBlock(TmdbDetails data, bool isMovie, {bool compact = false}) {
+    final hasStremio = ref.watch(
+      addonRepositoryProvider.select(
+        (s) => AddonStreamService.streamProvidersOf(s.enabled).isNotEmpty,
+      ),
+    );
+    final first = _firstEpisode(data);
+    final episode = first == null
+        ? null
+        : Episode(
+            name: '',
+            url: '',
+            season: first.season,
+            episode: first.episode,
+          );
+    if (hasStremio) {
+      return StremioLinksBox(
+        item: data,
+        request: _stremioRequest(data, isMovie),
+        episode: episode,
+        compact: compact,
+      );
+    }
+    return StremioSourcesCard(
+      compact: compact,
+      merged: true,
+      episode: first,
+      onOpen: () => _openStremioSources(data, isMovie),
     );
   }
 
@@ -281,6 +375,7 @@ class _TmdbMovieDetailsScreenState
           compact: true,
           onOpen: () => _openPluginSources(data, isMovie),
         ),
+        stremioCard: _stremioBlock(data, isMovie, compact: true),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -470,10 +565,10 @@ class _TmdbMovieDetailsScreenState
                       ),
                       const SizedBox(height: LayoutConstants.spacingMd),
                     ],
-                    // The two source systems, as peers and in the same order
-                    // the desktop hero uses: Raja providers, then Nuvio. One
-                    // spacing unit above, between and below, so neither card
-                    // reads as the page's primary action.
+                    // The three source systems, as peers and in the same order
+                    // the desktop hero uses: Raja providers, then Nuvio, then
+                    // Stremio. One spacing unit above, between and below, so
+                    // no card reads as the page's primary action.
                     ProviderSearchSection(
                       query: title,
                       parentMediaType: isMovie ? 'movie' : 'tv',
@@ -485,6 +580,8 @@ class _TmdbMovieDetailsScreenState
                       isMovie: isMovie,
                       onOpen: () => _openPluginSources(data, isMovie),
                     ),
+                    const SizedBox(height: LayoutConstants.spacingMd),
+                    _stremioBlock(data, isMovie),
                     // No spacer here: the card already carries a 16 dp foot
                     // inside its own padding, and the block below brings its
                     // own 8.

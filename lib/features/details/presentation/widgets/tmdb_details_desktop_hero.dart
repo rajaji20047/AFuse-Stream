@@ -29,6 +29,7 @@ class TmdbDetailsDesktopHero extends ConsumerWidget {
     required this.child,
     this.source,
     this.nuvioCard,
+    this.stremioCard,
   });
 
   final TmdbDetails data;
@@ -44,6 +45,12 @@ class TmdbDetailsDesktopHero extends ConsumerWidget {
   /// putting Nuvio down in [child] instead would have left the hero's 60 dp
   /// footer standing between them and made one look subordinate.
   final Widget? nuvioCard;
+
+  /// The Stremio source card, rendered directly under the Nuvio one — the
+  /// same peer rule as [nuvioCard], opened by the details screen's own
+  /// `_openStremioSources`. It vanishes by itself when no Stremio stream
+  /// add-on is installed.
+  final Widget? stremioCard;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -317,6 +324,9 @@ class TmdbDetailsDesktopHero extends ConsumerWidget {
                               ProviderSearchSection.bottomInset,
                         ),
                       ?nuvioCard,
+                      if (stremioCard != null)
+                        const SizedBox(height: kDetailsGroupGap),
+                      ?stremioCard,
                     ],
                   ),
                 ),

@@ -1,0 +1,225 @@
+/// A box listing a title's Stremio links directly on its details page.
+///
+/// Shown only when a Stremio stream add-on is installed (the details page
+/// shows the merged "Sources" card instead when there is none). The links
+/// are asked for in the background while the page is open, ranked the way
+/// the sources sheet ranks them, and a tap plays straight away — no sheet
+/// in between for the first few. More than [kVisibleLinks] and a "View all"
+/// row opens the full sheet for the rest.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/addons/data/addon_repository.dart';
+import '../../../../core/addons/data/addon_stream_service.dart';
+import '../../../../core/addons/models/addon_stream_source.dart';
+import '../../../../core/domain/entity/multimedia_item.dart';
+import '../../../details/presentation/widgets/source_section_card.dart';
+import '../addon_direct_play.dart';
+import '../addon_sources_sheet.dart';
+
+/// How many links the box shows before a "View all" row.
+const int kStremioLinksVisible = 5;
+
+/// The links fetch's key: the request by value, so a page that rebuilds
+/// with an equal request asks nothing again.
+typedef StremioLinksKey = ({
+  String type,
+  String contentId,
+  String? videoId,
+  int? season,
+  int? episode,
+  String? imdbId,
+  int? tmdbId,
+  String? title,
+  int? year,
+});
+
+StremioLinksKey stremioLinksKey(AddonStreamRequest request) => (
+      type: request.type,
+      contentId: request.contentId,
+      videoId: request.videoId,
+      season: request.season,
+      episode: request.episode,
+      imdbId: request.imdbId,
+      tmdbId: request.tmdbId,
+      title: request.title,
+      year: request.year,
+    );
+
+/// The title's playable Stremio links, best first. Empty when no stream
+/// add-on is installed or none of them answered with a playable link.
+final stremioLinksProvider = FutureProvider.autoDispose
+    .family<List<AddonStreamSource>, StremioLinksKey>((ref, key) async {
+  final addons = AddonStreamService.streamProvidersOf(
+    ref.read(addonRepositoryProvider).enabled,
+  );
+  if (addons.isEmpty) return const [];
+  final service = ref.read(addonStreamServiceProvider);
+  final request = AddonStreamRequest(
+    type: key.type,
+    contentId: key.contentId,
+    videoId: key.videoId,
+    season: key.season,
+    episode: key.episode,
+    imdbId: key.imdbId,
+    tmdbId: key.tmdbId,
+    title: key.title,
+    year: key.year,
+  );
+  var last = const AddonStreamProgress();
+  await for (final progress in service.resolve(
+    addons: addons,
+    request: request,
+  )) {
+    last = progress;
+  }
+  final playable = [
+    for (final stream in last.streams)
+      if (stream.isPlayable) stream,
+  ];
+  return rankAddonStreams(playable, title: key.title, year: key.year);
+});
+
+class StremioLinksBox extends ConsumerWidget {
+  const StremioLinksBox({
+    super.key,
+    required this.item,
+    required this.request,
+    this.episode,
+    this.compact = false,
+  });
+
+  /// The title the links are for (a TMDB title here).
+  final MultimediaItem item;
+
+  /// The stream request the links were asked with.
+  final AddonStreamRequest request;
+
+  /// The episode the links are for, or null for a movie.
+  final Episode? episode;
+
+  final bool compact;
+
+  Future<void> _play(
+    BuildContext context,
+    WidgetRef ref,
+    List<AddonStreamSource> links,
+    AddonStreamSource selected,
+  ) async {
+    await playAddonLinks(
+      context,
+      ref,
+      item: item,
+      request: request,
+      links: links,
+      selected: selected,
+      episode: episode,
+    );
+  }
+
+  void _viewAll(BuildContext context) {
+    AddonSourcesSheet.open(
+      context,
+      item: item,
+      request: request,
+      episode: episode,
+      merged: true,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final linksAsync = ref.watch(
+      stremioLinksProvider(stremioLinksKey(request)),
+    );
+    final theme = Theme.of(context);
+    return SourceSectionCard(
+      icon: Icons.play_circle_outline_rounded,
+      title: 'Stremio links',
+      compact: compact,
+      child: linksAsync.when(
+        loading: () => const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+        error: (_, _) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Text(
+            'Could not fetch Stremio links.',
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        data: (links) {
+          if (links.isEmpty) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'No Stremio links found for this title.',
+                style: theme.textTheme.bodyMedium,
+              ),
+            );
+          }
+          final visible = links.take(kStremioLinksVisible).toList();
+          final rest = links.length - visible.length;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final link in visible)
+                _LinkRow(
+                  link: link,
+                  onTap: () => _play(context, ref, links, link),
+                ),
+              if (rest > 0)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('View all ${links.length} links'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => _viewAll(context),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _LinkRow extends StatelessWidget {
+  const _LinkRow({required this.link, required this.onTap});
+
+  final AddonStreamSource link;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final size = link.sizeLabel;
+    final subtitle = [
+      link.addonName,
+      link.qualityLabel,
+      if (size != null) size,
+    ].join(' · ');
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        link.isTorrent
+            ? Icons.download_rounded
+            : Icons.play_circle_outline_rounded,
+        color: theme.colorScheme.primary,
+      ),
+      title: Text(
+        link.subtitleLine,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: onTap,
+    );
+  }
+}
