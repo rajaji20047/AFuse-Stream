@@ -83,7 +83,13 @@ class HomeData extends _$HomeData {
       return;
     }
 
-    state = const HomeLoading();
+    // A refresh keeps the rows already on screen: only a first load
+    // (no success data yet) shows the shimmer. A failed refresh then
+    // leaves the good rows in place instead of blanking Home.
+    final previous = state;
+    if (previous is! HomeSuccess || previous.data.isEmpty) {
+      state = const HomeLoading();
+    }
 
     // No reachability probe runs ahead of this: the request is the only honest
     // signal, it reports its own failure a moment later, and a hardcoded public
@@ -127,9 +133,13 @@ class HomeData extends _$HomeData {
         state = HomeError('${check.site} needs a check');
         return;
       }
-      // The plugin's home failed: Home stays blank instead of an error
-      // page or a fallback feed.
-      state = const HomeSuccess({});
+      // The plugin's home failed. Keep the rows already on screen when
+      // there are any (a refresh during a network blip must not empty
+      // Home); with nothing to keep, show the error with its retry
+      // instead of a blank page.
+      final kept = state;
+      if (kept is HomeSuccess && kept.data.isNotEmpty) return;
+      state = const HomeError('Could not load Home');
     }
   }
 

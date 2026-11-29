@@ -301,7 +301,10 @@ class NuvioStreamService {
           source: sourceFor(scraper.id),
           personWaiting: personWaiting,
         );
-        _cache.store(key, results);
+        // An empty scraper answer is a transient failure, not a fact:
+        // caching it replays "no links" until the TTL expires even after
+        // the site recovers. Only a non-empty result is worth keeping.
+        if (results.isNotEmpty) _cache.store(key, results);
         publish(scraper.id, scraper.name, results);
       } on NuvioRuntimeException catch (error) {
         statuses[scraper.id] = NuvioScraperStatus(

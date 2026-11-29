@@ -109,21 +109,31 @@ class _StremioLinksBoxState extends ConsumerState<StremioLinksBox> {
   /// to list every link, and the user picks one from there.
   bool _expanded = false;
 
+  /// A tap is already launching the player: ignore further taps until it
+  /// returns, so a double-tap cannot launch two players at once.
+  bool _playing = false;
+
   Future<void> _play(
     BuildContext context,
     WidgetRef ref,
     List<AddonStreamSource> links,
     AddonStreamSource selected,
   ) async {
-    await playAddonLinks(
-      context,
-      ref,
-      item: widget.item,
-      request: widget.request,
-      links: links,
-      selected: selected,
-      episode: widget.episode,
-    );
+    if (_playing) return;
+    _playing = true;
+    try {
+      await playAddonLinks(
+        context,
+        ref,
+        item: widget.item,
+        request: widget.request,
+        links: links,
+        selected: selected,
+        episode: widget.episode,
+      );
+    } finally {
+      _playing = false;
+    }
   }
 
   @override

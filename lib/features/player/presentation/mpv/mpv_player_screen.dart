@@ -4056,7 +4056,7 @@ class _MpvPlayerScreenState extends ConsumerState<MpvPlayerScreen>
     // of spinner. A torrent gets the 3-minute budget — a cold magnet
     // seeds in minutes, and the 12 s window would abandon it
     // mid-conversion — an ordinary stream 12 s (see [_armWatchdog]).
-    _armWatchdog(torrent: isTorrentSource(stream));
+    _armWatchdog(torrent: isTorrentSource(stream), autoPlay: autoPlay);
     try {
       // Opened PAUSED: the first frame shows as soon as it is decoded, but
       // the playhead does not move until _waitForPrebuffer has a cushion
@@ -5383,8 +5383,13 @@ class _MpvPlayerScreenState extends ConsumerState<MpvPlayerScreen>
   /// stream 12 s ([_kStartupWatchdog], unchanged). The timer belongs to
   /// the source it was armed for, and it stands down the moment playback
   /// starts. A new open retires the previous source's timer.
-  void _armWatchdog({required bool torrent}) {
+  void _armWatchdog({required bool torrent, bool autoPlay = true}) {
     _watchdogTimer?.cancel();
+    // An open told not to play has nothing to be late for until the
+    // viewer plays it (VLC arms its first-frame watch only `if
+    // (autoPlay)`): a paused open never sets [_startedPlaying], so
+    // arming here would fail over a healthy source at 12 s.
+    if (!autoPlay) return;
     final index = _streamIndex;
     final window = torrent ? kTorrentStallRecoverAfter : _kStartupWatchdog;
     _watchdogTimer = Timer(window, () {

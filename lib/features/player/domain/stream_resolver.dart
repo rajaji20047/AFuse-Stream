@@ -703,10 +703,21 @@ Future<List<StreamResult>> _providerStreams(
   String videoUrl,
 ) async {
   try {
-    return await provider.loadStreams(videoUrl, isDownload: false);
+    // A hung CS3 plugin/JVM never returns, so the resolve would hang
+    // forever with no failover and no error. Bound it to the same 45 s
+    // the merged sources sheet allows a plugin (streamsTimeout): on
+    // timeout the player fails over / shows an error instead of spinning.
+    return await provider
+        .loadStreams(videoUrl, isDownload: false)
+        .timeout(const Duration(seconds: 45));
   } on ExtensionScreenEnded {
     throw const StreamResolutionException(
       StreamResolutionFailure.extensionScreen,
+    );
+  } on TimeoutException {
+    throw const StreamResolutionException(
+      StreamResolutionFailure.loadFailed,
+      detail: 'Provider took too long to return links',
     );
   } catch (e) {
     throw StreamResolutionException(

@@ -65,7 +65,12 @@ class _Cache {
     return value is T ? value : null;
   }
 
-  Future<T> run<T>(String key, Duration ttl, Future<T> Function() task) async {
+  Future<T> run<T>(
+    String key,
+    Duration ttl,
+    Future<T> Function() task, {
+    bool Function(T value)? cacheIf,
+  }) async {
     final cached = read<T>(key);
     if (cached != null) return cached;
 
@@ -79,12 +84,18 @@ class _Cache {
     _inFlight[key] = future;
     try {
       final value = await future;
-      if (_entries.length >= _maxEntries) {
-        for (final k in _entries.keys.take(_maxEntries ~/ 4).toList()) {
-          _entries.remove(k);
+      // An empty answer is a transient failure, not a fact: caching it
+      // replays "no links" until the TTL expires even after the site
+      // recovers. Only store the value when the caller says it is worth
+      // keeping (non-empty streams, non-null meta/IMDb id).
+      if (cacheIf == null || cacheIf(value)) {
+        if (_entries.length >= _maxEntries) {
+          for (final k in _entries.keys.take(_maxEntries ~/ 4).toList()) {
+            _entries.remove(k);
+          }
         }
+        _entries[key] = _Entry(value, DateTime.now().add(ttl));
       }
-      _entries[key] = _Entry(value, DateTime.now().add(ttl));
       return value;
     } finally {
       _inFlight.remove(key)?.ignore();
@@ -444,7 +455,7 @@ class AddonClient {
         addonId: addon.id,
         addonName: addon.displayName,
       );
-    });
+    }, cacheIf: (meta) => meta != null);
   }
 
   Future<List<AddonStreamSource>> streams(
@@ -485,7 +496,7 @@ class AddonClient {
         }
       }
       return out;
-    });
+    }, cacheIf: (list) => list.isNotEmpty);
   }
 
   /// Resolve a title to an IMDb id via Cinemeta search.
@@ -573,7 +584,7 @@ class AddonClient {
         if (bestScore >= 100) break; // exact name match
       }
       return best;
-    });
+    }, cacheIf: (id) => id != null);
   }
 
   Future<List<AddonSubtitleTrack>> subtitles(

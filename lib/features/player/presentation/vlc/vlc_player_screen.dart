@@ -1752,6 +1752,11 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         abandon: abandon.future,
       );
       if (_disposed) return;
+      // A newer episode resolve has started since this one was awaited:
+      // the old episode's list, recorder and tracker must not be
+      // re-published over the new run (MPV's _resolveAndOpen guards the
+      // same way with _resolveToken).
+      if (generation != _resolveGeneration) return;
       _resolved = resolved;
       // Whether a later failure may ask for fresh links: a plugin's or an
       // add-on's answer expires — HiCine's in ten minutes — while a local
@@ -1809,6 +1814,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       // answer on any tracker failure.
       _initialResume = await resumeLookup;
       if (_disposed) return;
+      if (generation != _resolveGeneration) return;
       // From here the resume point belongs to the session rather than to the
       // stored history entry: every later attempt, failover or hand-picked,
       // starts from wherever playback actually got to.

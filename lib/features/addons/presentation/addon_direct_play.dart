@@ -50,6 +50,10 @@ Future<bool> playAddonLinks(
   final first = selected ?? links.firstOrNull;
   if (first == null) return false;
   final chosen = await viaDebrid(ref.read, first, onStatus: onStatus);
+  // The page may have been popped during the debrid wait: reading
+  // through a disposed widget's ref throws (Riverpod 3), so bail
+  // before the first ref.read below.
+  if (!context.mounted) return false;
 
   final converter = ref.read(addonStreamConverterProvider);
   final streams = converter.toStreamResults(links, selected: chosen);

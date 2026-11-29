@@ -118,12 +118,18 @@ Map<String, dynamic> collectSyncedSettings(
 /// (back to its default). Keys off the allow-list are ignored, both ways —
 /// a backup file cannot write a secret or the app-lock switch.
 ///
+/// An empty [settings] carries nothing, so it restores nothing: a data
+/// reset uploads `settings: {}` with a fresh timestamp, and applying that
+/// would wipe every synced setting on this device. (A null backup is
+/// already skipped by the caller; only the empty-map case was unguarded.)
+///
 /// Returns how many keys actually changed.
 Future<int> applySyncedSettings(
   Map<String, dynamic> settings, {
   required Object? Function(String key) read,
   required Future<void> Function(String key, Object? value) write,
 }) async {
+  if (settings.isEmpty) return 0;
   var changed = 0;
   for (final key in kSyncedSettingKeys) {
     final incoming = settings[key];

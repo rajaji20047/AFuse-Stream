@@ -731,7 +731,11 @@ class _ExoPlayerScreenState extends ConsumerState<ExoPlayerScreen> {
     // conversion that never answers is covered too — a cold magnet gets
     // the 3-minute torrent window, an ordinary stream 12 s (see
     // [_armStartupWatchdog]).
-    _armStartupWatchdog(index, torrent: isTorrentSource(stream));
+    _armStartupWatchdog(
+      index,
+      torrent: isTorrentSource(stream),
+      autoPlay: autoPlay,
+    );
     // A torrent has to be prepared and seeded before anything can open
     // it (VLC's `playableUrlFor` call): the torrent service serves the
     // magnet over loopback HTTP, and the engine plays that — opening on
@@ -865,8 +869,17 @@ class _ExoPlayerScreenState extends ConsumerState<ExoPlayerScreen> {
   /// episode switch that started a new open must not let it kill the
   /// replacement — and it stands down the moment playback starts (see
   /// [_onVideoValue]). A new open retires the previous source's timer.
-  void _armStartupWatchdog(int index, {required bool torrent}) {
+  void _armStartupWatchdog(
+    int index, {
+    required bool torrent,
+    bool autoPlay = true,
+  }) {
     _startupWatchdogTimer?.cancel();
+    // An open told not to play has nothing to be late for until the
+    // viewer plays it (VLC arms its first-frame watch only `if
+    // (autoPlay)`): a paused open never sets [_startedPlaying], so
+    // arming here would fail over a healthy source at 12 s.
+    if (!autoPlay) return;
     final window = torrent ? kTorrentStallRecoverAfter : _kStartupWatchdog;
     _startupWatchdogTimer = Timer(window, () {
       if (_disposed || _startedPlaying) return;
