@@ -81,6 +81,7 @@ class PanelRow extends StatefulWidget {
   const PanelRow({
     required this.label,
     required this.onTap,
+    this.onLongPress,
     this.detail,
     this.badges = const <String>[],
     this.badgeIcon,
@@ -157,6 +158,10 @@ class PanelRow extends StatefulWidget {
 
   final VoidCallback onTap;
 
+  /// Long-press action (b132: copy the stream link on source rows).
+  /// Null leaves long-press off; it never fires [onTap].
+  final VoidCallback? onLongPress;
+
   @override
   State<PanelRow> createState() => _PanelRowState();
 }
@@ -199,6 +204,7 @@ class _PanelRowState extends State<PanelRow> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: enabled ? widget.onTap : null,
+            onLongPress: enabled ? widget.onLongPress : null,
             child: AnimatedContainer(
               duration: HotstarPlayerStyle.fastMotionDuration,
               margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),

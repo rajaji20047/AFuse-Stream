@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -56,6 +58,30 @@ class _AppScaffoldState extends ConsumerState<AppScaffold>
   /// another post-frame `goBranch` for the same destination.
   bool _hiddenRedirectPending = false;
 
+  /// b128 scroll-shrink nav: true while the user is scrolling down a
+  /// tab page (compact icons-only pill), false at the top or scrolling
+  /// up (wide pill with labels) — the AniBee 0.2.39 behaviour (user
+  /// 2026-12-05: "scroll down karte navigation chota, upar pe AniBee
+  /// ka tarha banado"). Mobile only; the TV/tablet branch uses the
+  /// sidebar, not the pill. In Fuse it composes with the nav-bar
+  /// style: the morph runs in the ADAPTIVE style (the default), while
+  /// EXPANDED / COMPACT keep their pinned geometry (see [build]).
+  bool _navShrunk = false;
+
+  /// Last user scroll direction seen (AniBee 0.2.39): a
+  /// UserScrollNotification fires only on direction CHANGE and before
+  /// pixels move, so a continuous drag from the very top reports
+  /// reverse at pixels ~0 and then goes silent. Remembering the
+  /// direction lets ScrollUpdateNotification evaluate the shrink the
+  /// moment the page actually moves past the threshold — shrink starts
+  /// with the scroll, no dead zone.
+  ScrollDirection _lastScrollDirection = ScrollDirection.idle;
+
+  /// The last branch index seen in build, for the b128 re-expand on
+  /// tab change (see build). Plain field, same pattern as
+  /// [_lastTabIndex].
+  int _lastBranchIndex = 0;
+
   // Owned here so the content-area LEFT key handler can focus them directly,
   // crossing the Branch Navigator's FocusScope boundary. Count comes from
   // [kSidebarDestinationCount] in app_sidebar.dart — single source of truth.
@@ -88,8 +114,8 @@ class _AppScaffoldState extends ConsumerState<AppScaffold>
 
   /// Nuvio's ADAPTIVE nav-bar scroll state: the active tab's vertical
   /// scroll collapses the bar's labels (see [_onScrollNotification]).
-  /// One state for the whole tab host, like Nuvio's — switching tabs does
-  /// not reset it.
+  /// One state for the whole tab host, like Nuvio's. A branch change
+  /// re-expands it together with the b128 shrink (see [build]).
   final NavBarScrollState _navBarScrollState = NavBarScrollState();
 
   /// Whether the cursor clock may run at all this frame. Written by [build],
@@ -207,15 +233,48 @@ class _AppScaffoldState extends ConsumerState<AppScaffold>
     );
   }
 
-  /// Nuvio's ADAPTIVE scroll feed: the page's own vertical scroll drives
-  /// the bar's labels. Only the outermost vertical scrollable counts
-  /// (depth 0) — the horizontal carousels and nested lists must not
-  /// collapse the bar — and only while the style is ADAPTIVE.
+  /// The tab pages' vertical scroll drives both collapse mechanisms:
+  /// Nuvio's ADAPTIVE label state and the b128 scroll-shrink morph.
+  /// Horizontal rows never shrink the nav; pushed routes (Detail,
+  /// player) sit outside this listener's subtree, so their scrolling
+  /// cannot affect the pill. Never consumes the notification.
   bool _onScrollNotification(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    // b131: never shrink (or collapse) on Settings — the pill is
+    // parked off-screen there, and shrinking it while parked raised
+    // its top edge into view at the bottom (see
+    // [CustomBottomNavBar.hiddenNavPaddingBottomFor]).
+    if (widget.navigationShell.currentIndex == 5) return false;
+    // Nuvio's ADAPTIVE scroll feed: only the outermost vertical
+    // scrollable counts (depth 0) — the horizontal carousels and
+    // nested lists must not collapse the labels — and only while the
+    // style is ADAPTIVE.
     if (notification is ScrollUpdateNotification &&
-        notification.metrics.axis == Axis.vertical &&
-        notification.depth == 0) {
+        notification.depth == 0 &&
+        ref.read(generalSettingsProvider).navBarStyle ==
+            NavBarStyle.adaptive) {
       _navBarScrollState.onScrollDelta(notification.scrollDelta ?? 0.0);
+    }
+    // b128 scroll-shrink: direction-based, immediate (see
+    // [navShrunkForScroll]). Tracked in every style; [build] only
+    // runs the morph in ADAPTIVE, so EXPANDED / COMPACT stay pinned.
+    bool next = _navShrunk;
+    if (notification is UserScrollNotification) {
+      _lastScrollDirection = notification.direction;
+      next = navShrunkForScroll(
+        current: _navShrunk,
+        direction: notification.direction,
+        pixels: notification.metrics.pixels,
+      );
+    } else if (notification is ScrollUpdateNotification) {
+      next = navShrunkForScroll(
+        current: _navShrunk,
+        direction: _lastScrollDirection,
+        pixels: notification.metrics.pixels,
+      );
+    }
+    if (next != _navShrunk) {
+      setState(() => _navShrunk = next);
     }
     return false; // let the notification keep bubbling.
   }
@@ -513,6 +572,24 @@ class _AppScaffoldState extends ConsumerState<AppScaffold>
         if (currentIndex < 5 && visibleBranches.contains(currentIndex)) {
           _lastTabIndex = currentIndex;
         }
+        // b128: a branch change (including back from Settings)
+        // re-expands the pill — the new tab starts at its own scroll
+        // position and the listener re-shrinks it on the next downward
+        // scroll. Plain field assignments in build, same pattern as
+        // _lastTabIndex: the nav below reads them in this same build.
+        // The label state re-expands post-frame: notifying its
+        // ValueListenableBuilder from inside build would setState
+        // during build. The stale scroll direction is dropped too, so
+        // a layout ScrollUpdate on the new tab cannot re-shrink the
+        // pill without a fresh user scroll.
+        if (currentIndex != _lastBranchIndex) {
+          _lastBranchIndex = currentIndex;
+          _navShrunk = false;
+          _lastScrollDirection = ScrollDirection.idle;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _navBarScrollState.expand();
+          });
+        }
         // Pill positions are visible positions, not branches: with a
         // tab hidden, position 3 is Browse, not Library.
         final pillBranch = currentIndex < 5 ? currentIndex : _lastTabIndex;
@@ -555,100 +632,69 @@ class _AppScaffoldState extends ConsumerState<AppScaffold>
             // sits inside it).
             body: Stack(
               children: [
-                MediaQuery(
-                  data: mq.copyWith(
-                    padding: mq.padding.copyWith(
-                      bottom: mq.padding.bottom + navBarTotalHeight,
+                // The scroll listener for the ADAPTIVE collapse and
+                // the b128 shrink morph (see [_onScrollNotification]).
+                // NotificationListener is not a RenderObjectWidget, so
+                // it adds nothing between the Stack and the nav's
+                // Positioned chain.
+                NotificationListener<ScrollNotification>(
+                  onNotification: _onScrollNotification,
+                  child: MediaQuery(
+                    data: mq.copyWith(
+                      padding: mq.padding.copyWith(
+                        bottom: mq.padding.bottom + navBarTotalHeight,
+                      ),
+                      viewPadding: mq.viewPadding.copyWith(
+                        bottom: mq.viewPadding.bottom + navBarTotalHeight,
+                      ),
                     ),
-                    viewPadding: mq.viewPadding.copyWith(
-                      bottom: mq.viewPadding.bottom + navBarTotalHeight,
-                    ),
-                  ),
-                  // Nuvio ADAPTIVE: the page's vertical scroll feeds the
-                  // bar's label state (see [_onScrollNotification]).
-                  // A NotificationListener, not a controller per screen:
-                  // the scroll notifications bubble up from whatever tab
-                  // is on screen, so no tab screen changes for this.
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: (notification) {
-                      if (navStyle == NavBarStyle.adaptive) {
-                        return _onScrollNotification(notification);
-                      }
-                      return false;
-                    },
                     child: _branchTransition(),
                   ),
                 ),
-                // v20+21: the package positions the pill at
-                // MediaQuery.padding.bottom + insets, so on iOS the real
-                // safe-area padding (~34) floats it mid-screen. Feeding it
-                // a smaller padding (see
-                // [CustomBottomNavBar.navPaddingBottom]) drops the pill to
-                // the bottom edge — the Android spot. MediaQuery is an
-                // InheritedWidget, not a render object, so the package's
-                // root Positioned still talks directly to this Stack.
-                // NEVER wrap the nav in a Transform/Padding/Align here:
-                // a render object between the Stack and the Positioned
-                // throws "Incorrect use of ParentDataWidget" on every
-                // frame and freezes the app — that was +15..+19.
-                //
-                // No backing plate behind the pill: the fork has none,
-                // and the pill is the fork's translucent frosted glass
-                // in both dark and light mode (v4). A solid plate made
-                // the pill read as a dark bar — and a fixed near-black
-                // slab is wrong in light mode too. The glass itself
-                // blurs whatever scrolls under it, and the shell's
-                // bottom clearance keeps the last row above the pill,
-                // so no row header can read through it. Build 88: the
-                // pill is parked off-screen on the Settings branch
-                // (hiddenNavPaddingBottom) — mounted, never destroyed,
-                // so the return shows it in the first frame.
-                //
-                // Build 89: the park is ANIMATED, not a jump. Build 88
-                // flipped the padding in one build, so the pill popped
-                // in/out with a jerk while the page itself slid for
-                // 360 ms (user 2026-11-19: "jhatak se na dikhe na jaye,
-                // kuch animation ho acchasa"). The padding now tweens
-                // between the two values over [kMotionPage] with
-                // [kMotionPageCurve] — the exact timing of the Settings
-                // page slide — so the pill glides with the page, one
-                // motion with it. Build 90: the glide goes DOWN, not
-                // up — build 88/89 parked the pill above the screen
-                // top, so it slid up out of view; the user asked
-                // (2026-11-19: "upar janese accha neeche jaye") for
-                // the natural bottom-bar direction, so the pill now
-                // sinks DOWN below the bottom edge as Settings slides
-                // in and rises UP from below as it slides out (see
-                // hiddenNavPaddingBottom). It is still hidden on
-                // settled Settings and still back with no seconds-long
-                // gap: the glide IS the 360 ms, it never waits.
-                // Reduced motion jumps instead (same rule as the
-                // branch container). A TweenAnimationBuilder builds no
-                // render object of its own — like the MediaQuery it
-                // wraps, it is not a RenderObjectWidget — so the
-                // package's root Positioned still talks directly to
-                // this Stack (the +15..+19 freeze rule: no
-                // Transform/Padding/Align wrapper around the pill).
-                // The bar itself is passed as `child`, so it is not
-                // rebuilt on every animation frame — only the padding
-                // value changes.
+                // b128 scroll-shrink (user 2026-12-05: "scroll down
+                // karte navigation chota, upar pe AniBee ka tarha
+                // banado"): in the ADAPTIVE style the pill morphs
+                // 63 pt / insets 19 / labels into 52 pt / insets 60 /
+                // icons-only over [kMotionPill], the moment downward
+                // scrolling starts, and back the moment it scrolls up
+                // or returns to the top (see [_onScrollNotification] /
+                // [navShrunkForScroll]). It composes with Nuvio's
+                // label collapse instead of stacking on it: the
+                // package takes the smaller of the two heights and
+                // the label narrowing yields to the shrink margin, so
+                // the pill never double-shrinks (see
+                // LiquidGlassNavBar.effectivePillHeight /
+                // horizontalMarginFor in the package). EXPANDED /
+                // COMPACT keep their pinned
+                // geometry — the morph only runs in ADAPTIVE.
+                // The park glide below sinks the pill below the
+                // screen on Settings and rises it back on the return,
+                // in every morph state (b131). Nested
+                // TweenAnimationBuilders and the MediaQuery are all
+                // non-render objects, so the package's root Positioned
+                // still talks directly to this Stack — NEVER wrap the
+                // pill in Transform/Padding/Align (the +15..+19
+                // freeze rule).
                 // Nuvio's label animation: the scroll state only holds
                 // the 0/1 target; this tween glides the fraction over
                 // 250 ms so the labels fade and the pill narrows in one
-                // motion. A ValueListenableBuilder (not a render object),
-                // so the package's root Positioned still talks directly
-                // to this Stack (the +15..+19 freeze rule).
+                // motion. A ValueListenableBuilder (not a render
+                // object), so the package's root Positioned still talks
+                // directly to this Stack (the +15..+19 freeze rule).
                 ValueListenableBuilder<double>(
                   valueListenable: _navBarScrollState.targetFraction,
                   builder: (context, scrollTarget, _) {
-                    // The target fraction for the style: ADAPTIVE follows
-                    // the scroll state, EXPANDED pins the labels on,
-                    // COMPACT pins them off.
+                    // The target fraction for the style: ADAPTIVE
+                    // follows the scroll state (and the b128 shrink,
+                    // which fires the moment downward scrolling
+                    // starts, before the 60 px label threshold),
+                    // EXPANDED pins the labels on, COMPACT pins them
+                    // off.
                     final targetFraction = navStyle == NavBarStyle.expanded
                         ? 1.0
                         : navStyle == NavBarStyle.compact
                             ? 0.0
-                            : scrollTarget;
+                            : (_navShrunk ? 0.0 : scrollTarget);
                     return TweenAnimationBuilder<double>(
                       tween: Tween<double>(end: targetFraction),
                       duration: MediaQuery.disableAnimationsOf(context)
@@ -656,50 +702,94 @@ class _AppScaffoldState extends ConsumerState<AppScaffold>
                           : const Duration(milliseconds: 250),
                       curve: Curves.easeOut,
                       builder: (context, labelFraction, _) {
+                        // The shrink morph (insets + height), ADAPTIVE
+                        // only. The bar is built inside the innermost
+                        // builder (not passed as `child`) so it
+                        // receives the animated values every frame —
+                        // the package bar is a StatefulWidget, its
+                        // drag/bubble state survives the rebuilds.
                         return TweenAnimationBuilder<double>(
                           tween: Tween<double>(
-                            end: onSettings
-                                ? CustomBottomNavBar.hiddenNavPaddingBottom(
-                                    context,
-                                  )
-                                : CustomBottomNavBar.navPaddingBottom(
-                                    context,
-                                  ),
+                            end: navStyle == NavBarStyle.adaptive &&
+                                    _navShrunk
+                                ? 1.0
+                                : 0.0,
                           ),
                           duration: MediaQuery.disableAnimationsOf(context)
                               ? Duration.zero
-                              : kMotionPage,
-                          curve: kMotionPageCurve,
-                          // The park drives the bottom edge: the pill
-                          // sinks below the screen on Settings and rises
-                          // back up on the return (build 90). The package
-                          // reads padding.bottom for its anchor.
-                          builder: (context, navPadding, child) => MediaQuery(
-                            data: mq.copyWith(
-                              padding: mq.padding.copyWith(bottom: navPadding),
-                            ),
-                            child: child!,
-                          ),
-                          child: CustomBottomNavBar(
-                            branchIndices: navBranches,
-                            currentIndex: pillIndex,
-                            onTap: (position) => _onItemTapped(
-                              navBranches[position.clamp(
-                                0,
-                                navBranches.length - 1,
-                              )],
-                              context,
-                            ),
-                            labelFraction: labelFraction,
-                            glowEnabled: navSettings.navBarGlowEnabled,
-                            glassEnabled: navSettings.navBarGlassEnabled,
-                            compactSize:
-                                navStyle == NavBarStyle.compact,
-                            inactiveColorOverride:
-                                navSettings.navBarIconColorArgb == null
-                                ? null
-                                : Color(navSettings.navBarIconColorArgb!),
-                          ),
+                              : kMotionPill,
+                          curve: kMotionPillCurve,
+                          builder: (context, shrinkT, _) {
+                            final insets =
+                                CustomBottomNavBar.insetsForShrink(shrinkT);
+                            final pillHeight =
+                                CustomBottomNavBar.heightForShrink(shrinkT);
+                            // The Settings park glide over kMotionPage.
+                            // The padding is a pure function of the
+                            // morph and the park (21 − insets while
+                            // parked out), so the pill never drifts up
+                            // or down mid-morph and its top stays below
+                            // the screen while parked, shrunk or not
+                            // (b131).
+                            return TweenAnimationBuilder<double>(
+                              tween: Tween<double>(
+                                end: onSettings ? 1.0 : 0.0,
+                              ),
+                              duration:
+                                  MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : kMotionPage,
+                              curve: kMotionPageCurve,
+                              builder: (context, parkT, _) {
+                                final navPadding = lerpDouble(
+                                  CustomBottomNavBar
+                                      .navPaddingBottomForInsets(insets),
+                                  CustomBottomNavBar
+                                      .hiddenNavPaddingBottomFor(
+                                    insets: insets,
+                                    pillHeight: pillHeight,
+                                  ),
+                                  parkT,
+                                )!;
+                                return MediaQuery(
+                                  data: mq.copyWith(
+                                    padding: mq.padding
+                                        .copyWith(bottom: navPadding),
+                                  ),
+                                  child: CustomBottomNavBar(
+                                    branchIndices: navBranches,
+                                    currentIndex: pillIndex,
+                                    onTap: (position) => _onItemTapped(
+                                      navBranches[position.clamp(
+                                        0,
+                                        navBranches.length - 1,
+                                      )],
+                                      context,
+                                    ),
+                                    labelFraction: labelFraction,
+                                    glowEnabled:
+                                        navSettings.navBarGlowEnabled,
+                                    glassEnabled:
+                                        navSettings.navBarGlassEnabled,
+                                    compactSize:
+                                        navStyle == NavBarStyle.compact,
+                                    inactiveColorOverride: navSettings
+                                                .navBarIconColorArgb ==
+                                            null
+                                        ? null
+                                        : Color(
+                                            navSettings
+                                                .navBarIconColorArgb!,
+                                          ),
+                                    shrunk:
+                                        CustomBottomNavBar.shrunkAt(shrinkT),
+                                    insets: insets,
+                                    pillHeight: pillHeight,
+                                  ),
+                                );
+                              },
+                            );
+                          },
                         );
                       },
                     );

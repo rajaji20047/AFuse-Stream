@@ -54,9 +54,9 @@ added).
 To rebase onto a newer liquid_glass_bottom_nav: copy the new version over
 this directory, re-apply the six guards above (search for
 `IMPELLER_TARGET_OPENGLES` in `lib/src/liquid_glass_renderer/assets/shaders/`)
-and the Zenith-style changes in the section below, and keep this note
-current. If upstream ever ships the guard itself, only the Zenith section
-still needs re-applying.
+and the Zenith-style and scroll-shrink changes in the sections below,
+and keep this note current. If upstream ever ships the guard itself,
+only the Zenith and scroll-shrink sections still need re-applying.
 
 ## Zenith-style bar (2026-11-25)
 
@@ -78,8 +78,47 @@ Shape and motion, not just colours — in
 
 NOT copied (needs new wiring, not a restyle): Zenith's mini-player pill
 above the bar (Fuse has no audio mini-player) and the scroll-collapse to
-a single inline tab (Fuse pages feed no scroll into the bar). The
+a single inline tab. (Fuse's own scroll collapses — Nuvio's adaptive
+label collapse and the b128 shrink below — are wired in the app shell,
+not copied from Zenith.) The
 indicator's stretch-while-travelling (scaleX 1 + lag x 0.16) is also
 not in: the package animates the bubble with AnimatedPositioned, and a
 true lag stretch needs a controller-driven position. The drag squash
 (scaleY on drag velocity) already in the package stays.
+
+## b128 — scroll-shrink nav (user 2026-12-05: "scroll down karte
+navigation chota, upar pe AniBee ka tarha banado")
+
+Ported from AniBee's 0.2.38 package patch (same fork, proven on the phone
+there). `LiquidGlassNavBar` gains three optional parameters, all defaulting
+to stock behaviour so existing callers are unchanged:
+
+- `height` (default 63.0): shrink-morph bar height, was hardcoded 63 in
+  two `SizedBox` sites. The shrink morph animates 63 -> 52; the resting
+  bubble keeps its 5 px inset (effective height - 10, top 5.0) and the
+  held bubble still overlaps by 6 px (effective height + 12, top -6.0) —
+  at 63 these are exactly the old 53/5.0 and 75/-6.0 values.
+- `showLabels` (default true): hides the tab labels (icons only) in the
+  shrunk state, in both the Impeller pill and the `_LegacyNavBar`.
+  Composes with Fuse's `labelFraction`: labels render only when
+  `showLabels` is true, scaled/faded by the fraction.
+- `bubbleColor` (default null): resting-bubble color override; the shrunk
+  nav passes a stronger soft accent tint, otherwise Fuse's Zenith-style
+  bubble (the accent at 14% in both modes) stands.
+
+Composition with Fuse's Nuvio label collapse (so the pill never
+double-shrinks): `effectivePillHeight` draws the smaller of the shrink
+`height` and the `labelFraction` height (shrunk-only 52, collapsed-only
+47 / 39 compact, both 47), and `horizontalMarginFor` adds the +30 pt
+label-collapse narrowing only as far as the shrink morph has not
+already narrowed the pill via `insets` (collapsed-only 19 + 30 = 49,
+shrunk 60, both 60). The app's rim uses both helpers, so it stays on
+the pill's edge in either collapse. In Fuse the shell runs the morph
+only in the ADAPTIVE nav-bar style; EXPANDED / COMPACT stay pinned, and
+the Settings park padding accounts for the current insets + height so
+the parked pill's top stays below the screen in every morph state.
+
+`_LegacyNavBar` always takes insets 16.0 now (it is a full-width bar, not
+a floating pill — its padding derives from insets as AppSpacing, so the
+animated pill insets 19 -> 60 would blow it up). No look change at the
+stock defaults.

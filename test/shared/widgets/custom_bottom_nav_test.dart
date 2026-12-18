@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_bottom_nav/liquid_glass_bottom_nav.dart';
 import 'package:reicons/reicons.dart';
@@ -23,6 +24,9 @@ void main() {
     bool glowEnabled = true,
     bool glassEnabled = true,
     bool compactSize = false,
+    bool shrunk = false,
+    double? insets,
+    double? pillHeight,
   }) => tester.pumpWidget(
     MaterialApp(
       theme: ThemeData(brightness: brightness),
@@ -39,6 +43,9 @@ void main() {
               glowEnabled: glowEnabled,
               glassEnabled: glassEnabled,
               compactSize: compactSize,
+              shrunk: shrunk,
+              insets: insets ?? CustomBottomNavBar.expandedInsets,
+              pillHeight: pillHeight ?? CustomBottomNavBar.expandedPillHeight,
             ),
           ],
         ),
@@ -472,6 +479,300 @@ void main() {
       await pumpTheme(tester, themed(Brightness.light, glass: true));
       expect(tester.takeException(), isNull);
       expect(tester.getRect(find.byType(LiquidGlassNavBar)), frost);
+    });
+  });
+
+  // b128 scroll-shrink (user 2026-12-05: "scroll down karte
+  // navigation chota, upar pe AniBee ka tarha banado"): the pill
+  // morphs 63 pt / insets 19 / labels into 52 pt / insets 60 /
+  // icons-only, the selected icon in a soft accent bubble. Fuse
+  // geometry: the expanded insets are Zenith's 19 pt gutter and the
+  // bottom gap is 21 pt (not upstream's 16 / 20).
+  group('scroll-shrink', () {
+    test('navShrunkForScroll shrinks the moment downward scrolling '
+        'begins', () {
+      // At the very top, never shrunk — bounce/jitter ignored.
+      expect(
+        navShrunkForScroll(
+          current: false,
+          direction: ScrollDirection.reverse,
+          pixels: 0,
+        ),
+        isFalse,
+      );
+      expect(
+        navShrunkForScroll(
+          current: false,
+          direction: ScrollDirection.reverse,
+          pixels: 8,
+        ),
+        isFalse,
+      );
+      // Past the threshold, downward means shrunk at once.
+      expect(
+        navShrunkForScroll(
+          current: false,
+          direction: ScrollDirection.reverse,
+          pixels: 9,
+        ),
+        isTrue,
+      );
+      // Upward means expanded at once, wherever the page is.
+      expect(
+        navShrunkForScroll(
+          current: true,
+          direction: ScrollDirection.forward,
+          pixels: 400,
+        ),
+        isFalse,
+      );
+      // Back near the top expands even without a direction.
+      expect(
+        navShrunkForScroll(
+          current: true,
+          direction: ScrollDirection.idle,
+          pixels: 0,
+        ),
+        isFalse,
+      );
+      // No direction, mid-page: holds its state, no flicker.
+      expect(
+        navShrunkForScroll(
+          current: true,
+          direction: ScrollDirection.idle,
+          pixels: 400,
+        ),
+        isTrue,
+      );
+      expect(
+        navShrunkForScroll(
+          current: false,
+          direction: ScrollDirection.idle,
+          pixels: 400,
+        ),
+        isFalse,
+      );
+    });
+
+    test('the morph runs 19 -> 60 insets and 63 -> 52 height', () {
+      expect(CustomBottomNavBar.expandedInsets, 19.0);
+      expect(CustomBottomNavBar.shrunkInsets, 60.0);
+      expect(CustomBottomNavBar.expandedPillHeight, 63.0);
+      expect(CustomBottomNavBar.shrunkPillHeight, 52.0);
+      expect(CustomBottomNavBar.insetsForShrink(0), 19.0);
+      expect(CustomBottomNavBar.insetsForShrink(1), 60.0);
+      expect(CustomBottomNavBar.insetsForShrink(0.5), 39.5);
+      expect(CustomBottomNavBar.heightForShrink(0), 63.0);
+      expect(CustomBottomNavBar.heightForShrink(1), 52.0);
+      expect(CustomBottomNavBar.heightForShrink(0.5), 57.5);
+      // Labels flip past the halfway point of the morph.
+      expect(CustomBottomNavBar.shrunkAt(0.5), isFalse);
+      expect(CustomBottomNavBar.shrunkAt(0.51), isTrue);
+    });
+
+    test('navPaddingBottomForInsets keeps the pill at the 21 pt gap', () {
+      expect(CustomBottomNavBar.navPaddingBottomForInsets(19), 2.0);
+      // Shrunk: the padding falls by exactly as much as the insets
+      // rise, so padding + insets is still 21.
+      expect(CustomBottomNavBar.navPaddingBottomForInsets(60), -39.0);
+      expect(
+        CustomBottomNavBar.navPaddingBottomForInsets(60) + 60,
+        CustomBottomNavBar.targetBottomGap,
+      );
+    });
+
+    test('b131: parked on Settings, the pill top stays below the screen '
+        'even shrunk', () {
+      // Parked bottom = padding + insets; top = bottom + height. Both
+      // morph states must keep the top at/below the screen bottom.
+      for (final (insets, height) in [
+        (
+          CustomBottomNavBar.expandedInsets,
+          CustomBottomNavBar.expandedPillHeight,
+        ),
+        (CustomBottomNavBar.shrunkInsets, CustomBottomNavBar.shrunkPillHeight),
+      ]) {
+        final padding = CustomBottomNavBar.hiddenNavPaddingBottomFor(
+          insets: insets,
+          pillHeight: height,
+        );
+        expect(padding + insets + height, lessThanOrEqualTo(-24.0));
+      }
+    });
+
+    testWidgets('shrunk: icons only, no labels, 52 pt tall', (tester) async {
+      await pump(
+        tester,
+        Brightness.dark,
+        shrunk: true,
+        insets: CustomBottomNavBar.shrunkInsets,
+        pillHeight: CustomBottomNavBar.shrunkPillHeight,
+      );
+      await tester.pumpAndSettle();
+      for (final label in const [
+        'Home',
+        'Search',
+        'Plugins',
+        'Library',
+        'Stremio',
+      ]) {
+        expect(find.text(label), findsNothing, reason: label);
+      }
+      expect(find.byIcon(ReiconFilledIcons.home), findsOneWidget);
+      expect(find.byIcon(ReiconIcons.search), findsOneWidget);
+      expect(find.byIcon(ReiconFilledIcons.puzzle), findsOneWidget);
+      expect(find.byIcon(ReiconFilledIcons.library), findsOneWidget);
+      // The fifth tab is the Stremio brand mark, not a Reicon grid.
+      expect(find.byKey(const ValueKey('stremio-nav-icon')), findsOneWidget);
+      expect(tester.getRect(find.byType(LiquidGlassNavBar)).height, 52.0);
+    });
+
+    testWidgets('shrunk: the selected icon sits in a soft accent '
+        'bubble', (tester) async {
+      await pump(
+        tester,
+        Brightness.dark,
+        currentIndex: 2,
+        shrunk: true,
+        insets: CustomBottomNavBar.shrunkInsets,
+        pillHeight: CustomBottomNavBar.shrunkPillHeight,
+      );
+      await tester.pumpAndSettle();
+      final bar = tester.widget<LiquidGlassNavBar>(
+        find.byType(LiquidGlassNavBar),
+      );
+      expect(bar.showLabels, isFalse);
+      expect(
+        bar.bubbleColor,
+        Theme.of(tester.element(find.byType(CustomBottomNavBar)))
+            .colorScheme
+            .primary
+            .withValues(alpha: 0.22),
+      );
+    });
+
+    testWidgets('shrunk: tabs still tap', (tester) async {
+      var tapped = -1;
+      await pump(
+        tester,
+        Brightness.dark,
+        onTap: (i) => tapped = i,
+        shrunk: true,
+        insets: CustomBottomNavBar.shrunkInsets,
+        pillHeight: CustomBottomNavBar.shrunkPillHeight,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(ReiconFilledIcons.library));
+      await tester.pumpAndSettle();
+      expect(tapped, 3);
+    });
+
+    testWidgets('shrunk: the pill stays at the 21 pt gap on an '
+        'iPhone-like safe area', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(390, 844),
+              padding: EdgeInsets.only(bottom: 34),
+            ),
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  const SizedBox.expand(),
+                  Builder(
+                    builder: (context) {
+                      final mq = MediaQuery.of(context);
+                      return MediaQuery(
+                        data: mq.copyWith(
+                          padding: mq.padding.copyWith(
+                            bottom:
+                                CustomBottomNavBar.navPaddingBottomForInsets(
+                                  CustomBottomNavBar.shrunkInsets,
+                                ),
+                          ),
+                        ),
+                        child: CustomBottomNavBar(
+                          currentIndex: 0,
+                          onTap: (_) {},
+                          shrunk: true,
+                          insets: CustomBottomNavBar.shrunkInsets,
+                          pillHeight: CustomBottomNavBar.shrunkPillHeight,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final positioned = tester
+          .widgetList<Positioned>(find.byType(Positioned))
+          .where((p) => p.left == 60.0 && p.right == 60.0 && p.height == null)
+          .toList();
+      expect(positioned, hasLength(1));
+      expect(positioned.single.bottom, CustomBottomNavBar.targetBottomGap);
+    });
+
+    testWidgets('shrunk: the legacy fallback hides its labels too', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Stack(
+              children: [
+                const SizedBox.expand(),
+                CustomBottomNavBar(
+                  currentIndex: 0,
+                  onTap: (_) {},
+                  impellerSupported: false,
+                  shrunk: true,
+                  insets: CustomBottomNavBar.shrunkInsets,
+                  pillHeight: CustomBottomNavBar.shrunkPillHeight,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Home'), findsNothing);
+      expect(find.byKey(const ValueKey('stremio-nav-icon')), findsOneWidget);
+    });
+
+    // Composition: the b128 shrink and Nuvio's label collapse run
+    // together in the ADAPTIVE style, but the pill must not
+    // double-shrink — the margin is the shrink margin (60, not
+    // 60 + 30) and the height is the collapsed height (47, the
+    // smaller of 52 and 47).
+    testWidgets('shrunk + label-collapsed does not double-shrink',
+        (tester) async {
+      await pump(
+        tester,
+        Brightness.dark,
+        labelFraction: 0.0,
+        shrunk: true,
+        insets: CustomBottomNavBar.shrunkInsets,
+        pillHeight: CustomBottomNavBar.shrunkPillHeight,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(LiquidGlassNavBar)).height, 47.0);
+      final positioned = tester
+          .widgetList<Positioned>(find.byType(Positioned))
+          .where((p) => p.left == 60.0 && p.right == 60.0 && p.height == null)
+          .toList();
+      expect(positioned, hasLength(1));
+      expect(positioned.single.bottom, CustomBottomNavBar.targetBottomGap);
     });
   });
 }

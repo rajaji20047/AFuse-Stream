@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:raja/features/player/domain/source_row_status.dart';
 import 'package:raja/features/player/presentation/widgets/player_control_components.dart'
@@ -17,6 +18,11 @@ const String _backdrop = 'https://img.example/backdrop.jpg';
 const String _logo = 'https://img.example/logo.png';
 
 const Size _phone = Size(390, 844);
+
+/// The same phone sideways: Fuse's loading screen is landscape-only
+/// (portrait stays black), so upstream's portrait-phone tests are
+/// adapted to this size rather than deleted.
+const Size _phoneLandscape = Size(844, 390);
 
 /// A small landscape phone: wide, so the loading screen shows, but the list
 /// is under the 400 compact threshold, so its columns are icons.
@@ -60,12 +66,14 @@ void main() {
     String? logoUrl,
     String? status = 'Checking links…',
     String? detail,
+    String? sourceName,
   }) => PlayerStartupView(
     title: 'A Film',
     logoUrl: logoUrl,
     backdropUrl: backdropUrl,
     status: status,
     detail: detail,
+    sourceName: sourceName,
     rows: rows,
     currentIndex: currentIndex,
     failed: failed,
@@ -109,6 +117,56 @@ void main() {
   });
 
   // The rows are plainly a list of links; a line saying so under it was noise.
+  // b131 (user 2026-12-12): smaller words, so more sources are visible
+  // at once. Adapted to Fuse: the loading screen is landscape-only and
+  // the list box stays capped (clamp(94, 235)), so on a landscape phone
+  // the first badged rows show at once and the fifth is a short scroll
+  // away - all five on screen, none pushed off it.
+  testWidgets('five badged sources fit the landscape phone list', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      view(
+        status: null,
+        rows: [
+          for (var i = 0; i < 5; i++)
+            StartupRow(
+              label: 'KatDrama FSLv2 $i',
+              reachability: SourceReachability.reachable,
+              quality: '1080p',
+              server: 'FSLv2',
+            ),
+        ],
+        currentIndex: 0,
+      ),
+      size: _phoneLandscape,
+    );
+    // The Fuse box cap holds, and the first rows are on screen at once.
+    expect(
+      tester.getSize(find.byType(ListView)).height,
+      lessThanOrEqualTo(235),
+    );
+    for (var i = 0; i < 3; i++) {
+      expect(row(i), findsOneWidget, reason: 'row $i');
+      expect(
+        tester.getRect(row(i)).bottom,
+        lessThanOrEqualTo(_phoneLandscape.height),
+        reason: 'row $i on screen',
+      );
+    }
+    // The fifth badged row is a short scroll away, still on screen.
+    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(row(4), findsOneWidget, reason: 'row 4 after scrolling');
+    expect(tester.getRect(row(4)).top, greaterThanOrEqualTo(0));
+    expect(
+      tester.getRect(row(4)).bottom,
+      lessThanOrEqualTo(_phoneLandscape.height),
+      reason: 'row 4 on screen',
+    );
+  });
+
   testWidgets('no hint under the list', (tester) async {
     await pump(tester, view(rows: _rows(3), currentIndex: 0));
 
@@ -141,43 +199,158 @@ void main() {
     expect(picks, <int>[2]);
   });
 
-  testWidgets('each row says what the check found and how playing went', (
+  // b132 (user 2026-12-17): long-press a source copies its stream link,
+  // without picking/playing it; a normal tap still picks.
+  testWidgets('long-pressing a row copies its stream link, tap still picks', (
     tester,
   ) async {
-    final l10n = await _english();
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
     await pump(
       tester,
       view(
         rows: const <StartupRow>[
           StartupRow(
-            label: 'a',
+            label: 'Source 0',
+            reachability: SourceReachability.reachable,
+            streamUrl: 'https://example.com/film.mkv',
+          ),
+          StartupRow(
+            label: 'Source 1',
+            reachability: SourceReachability.reachable,
+          ),
+        ],
+        currentIndex: 0,
+      ),
+    );
+
+    await tester.longPress(row(0));
+    await tester.pump();
+    expect(copied, 'https://example.com/film.mkv');
+    expect(picks, isEmpty);
+    expect(find.text('Stream link copied'), findsOneWidget);
+
+    await tester.tap(row(1));
+    await tester.pump(kDoubleTapTimeout);
+    expect(picks, <int>[1]);
+  });
+
+  // b128: one status per row, right — a green check when the source is
+  // verified, a spinner while it resolves or opens, a red cross when it
+  // failed, nothing where nothing is known. The word is heard (the
+  // icon's semantic label), not read: the old two text columns are gone
+  // (user 2026-12-05, Maatribhumi reference).
+  testWidgets('each row carries one status: a check when verified, a '
+      'spinner while resolving', (tester) async {
+    final l10n = await _english();
+    await pump(
+      tester,
+      view(
+        rows: const <StartupRow>[
+          StartupRow(label: 'a', reachability: SourceReachability.reachable),
+          StartupRow(
+            label: 'b',
             reachability: SourceReachability.reachable,
             playState: SourcePlayState.failed,
           ),
           StartupRow(
-            label: 'b',
+            label: 'c',
             reachability: SourceReachability.unreachable,
             playState: SourcePlayState.opening,
           ),
-          StartupRow(label: 'c', reachability: SourceReachability.checking),
-          StartupRow(label: 'd', reachability: SourceReachability.notChecked),
+          StartupRow(label: 'd', reachability: SourceReachability.checking),
+          StartupRow(label: 'e', reachability: SourceReachability.notChecked),
         ],
-        currentIndex: 1,
+        currentIndex: 2,
       ),
     );
 
+    // Verified: the green check, and the word is heard.
+    expect(
+      find.descendant(of: row(0), matching: find.byIcon(Icons.check_rounded)),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp(l10n.playerSourceReachable)),
+      findsOneWidget,
+    );
+    // Failed: the red cross, not the check.
+    expect(
+      find.descendant(of: row(1), matching: find.byIcon(Icons.close_rounded)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row(1), matching: find.byIcon(Icons.check_rounded)),
+      findsNothing,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp(l10n.playerSourceUnplayable)),
+      findsOneWidget,
+    );
+    // Opening and checking: a spinner.
+    for (final i in <int>[2, 3]) {
+      expect(
+        find.descendant(
+          of: row(i),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+        reason: 'row $i resolves',
+      );
+    }
+    expect(
+      find.bySemanticsLabel(RegExp(l10n.playerSourceOpening)),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp(l10n.playerSourceChecking)),
+      findsOneWidget,
+    );
+    // Not checked: no status at all — only the outline radio.
+    expect(
+      find.descendant(of: row(4), matching: find.byIcon(Icons.check_rounded)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: row(4), matching: find.byIcon(Icons.close_rounded)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: row(4),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: row(4),
+        matching: find.byIcon(Icons.radio_button_unchecked_rounded),
+      ),
+      findsOneWidget,
+    );
+    // And no status WORDS are read anywhere: they live in semantics.
     for (final label in <String>[
       l10n.playerSourceReachable,
       l10n.playerSourceUnplayable,
-      l10n.unknown,
       l10n.playerSourceOpening,
       l10n.playerSourceChecking,
     ]) {
-      expect(
-        find.text(label, skipOffstage: false),
-        findsOneWidget,
-        reason: label,
-      );
+      expect(find.text(label), findsNothing, reason: label);
     }
   });
 
@@ -205,13 +378,12 @@ void main() {
     );
   });
 
-  // The bug the split exists for: with one merged status, "Opening…" replaced
-  // the row's check result, so the link being opened looked less proven than
-  // the ones below it that had passed the same check.
-  testWidgets('the row being opened still says what its check found', (
-    tester,
-  ) async {
-    final l10n = await _english();
+  // b128: the row being opened shows it is resolving (the spinner);
+  // the verified rows show the green check. One status per row, by
+  // design — the old two-column layout that kept both words is gone
+  // (user 2026-12-05, Maatribhumi reference).
+  testWidgets('the row being opened shows it is resolving, the verified '
+      'rows show the check', (tester) async {
     await pump(
       tester,
       view(
@@ -227,41 +399,55 @@ void main() {
       ),
     );
 
-    Finder inRow(String text) =>
-        find.descendant(of: row(0), matching: find.text(text));
-    expect(inRow(l10n.playerSourceReachable), findsOneWidget);
-    expect(inRow(l10n.playerSourceOpening), findsOneWidget);
     expect(
-      tester.getTopLeft(inRow(l10n.playerSourceReachable)).dx,
-      lessThan(tester.getTopLeft(inRow(l10n.playerSourceOpening)).dx),
-      reason: 'reachability is the first column, the play state the second',
+      find.descendant(
+        of: row(0),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
     );
+    expect(
+      find.descendant(of: row(0), matching: find.byIcon(Icons.check_rounded)),
+      findsNothing,
+    );
+    for (final i in <int>[1, 2]) {
+      expect(
+        find.descendant(of: row(i), matching: find.byIcon(Icons.check_rounded)),
+        findsOneWidget,
+        reason: 'row $i is verified',
+      );
+    }
   });
 
-  testWidgets('a row nobody has opened says nothing about playing', (
-    tester,
-  ) async {
-    final l10n = await _english();
+  testWidgets('a row nobody has opened shows its check result, not a '
+      'play state', (tester) async {
     await pump(
       tester,
       view(rows: _rows(2, reachability: SourceReachability.reachable)),
     );
 
-    for (final label in <String>[
-      l10n.playerSourceOpening,
-      l10n.playerSourceUnplayable,
-    ]) {
-      expect(
-        find.descendant(of: row(1), matching: find.text(label)),
-        findsNothing,
-        reason: label,
-      );
-    }
+    expect(
+      find.descendant(of: row(1), matching: find.byIcon(Icons.check_rounded)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row(1), matching: find.byIcon(Icons.close_rounded)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: row(1),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
   });
 
-  // The row is its name, then what the check found, then how playing went.
-  // An icon in front of the name repeated the last of those.
-  testWidgets('nothing stands in front of the name', (tester) async {
+  // The row is its name, then the one status at its end. A radio stands
+  // in front of the name (b130): filled green on the row being opened,
+  // an outline on the rest.
+  testWidgets('the radio stands in front of the name, the status '
+      'behind it', (tester) async {
     await pump(
       tester,
       view(
@@ -276,26 +462,37 @@ void main() {
             reachability: SourceReachability.reachable,
           ),
         ],
+        currentIndex: 0,
       ),
     );
 
-    for (final icon in <IconData>[
-      Icons.close_rounded,
-      Icons.radio_button_unchecked,
-    ]) {
-      expect(find.byIcon(icon), findsNothing, reason: '$icon');
-    }
-    final rowLeft = tester.getTopLeft(row(0)).dx;
     expect(
-      tester.getTopLeft(find.text('Hubstream')).dx - rowLeft,
-      lessThanOrEqualTo(16),
-      reason: 'the name starts the row',
+      find.descendant(
+        of: row(0),
+        matching: find.byIcon(Icons.radio_button_checked_rounded),
+      ),
+      findsOneWidget,
     );
+    expect(
+      find.descendant(
+        of: row(1),
+        matching: find.byIcon(Icons.radio_button_unchecked_rounded),
+      ),
+      findsOneWidget,
+    );
+    // The name starts after the radio, not at the row's edge.
+    final rowLeft = tester.getTopLeft(row(0)).dx;
+    final nameLeft = tester.getTopLeft(find.text('Hubstream')).dx;
+    expect(nameLeft - rowLeft, greaterThan(20));
+    // Every status icon sits to the right of the name: the failed
+    // row's cross, the verified row's check.
+    for (final icon in <IconData>[Icons.close_rounded, Icons.check_rounded]) {
+      final at = tester.getTopLeft(find.byIcon(icon));
+      expect(at.dx, greaterThan(nameLeft));
+    }
   });
 
-  testWidgets('on a narrow list the icons follow the name, check first', (
-    tester,
-  ) async {
+  testWidgets('on a narrow list the status follows the name', (tester) async {
     await pump(
       tester,
       view(
@@ -311,15 +508,15 @@ void main() {
     );
 
     final name = tester.getTopLeft(find.text('Hubstream')).dx;
-    final check = tester.getTopLeft(find.byIcon(Icons.check_rounded)).dx;
     final played = tester.getTopLeft(find.byIcon(Icons.close_rounded)).dx;
-    expect(name, lessThan(check));
-    expect(check, lessThan(played));
+    expect(name, lessThan(played));
   });
 
-  // Two labelled columns take most of a narrow list, and the link's own
-  // name is the thing the viewer is choosing by.
-  testWidgets('on a narrow list both columns become icons', (tester) async {
+  // b129: the row wraps at a readable size — the whole source text, one
+  // status icon. No status words are read as text; the word lives in the
+  // icon's semantics, so a screen reader still hears it.
+  testWidgets('the row wraps: full text, one status, and the word '
+      'is heard, not read', (tester) async {
     final l10n = await _english();
     await pump(
       tester,
@@ -338,20 +535,211 @@ void main() {
     expect(find.text(l10n.playerSourceReachable), findsNothing);
     expect(find.text(l10n.playerSourceUnplayable), findsNothing);
     expect(
-      find.descendant(of: row(0), matching: find.byIcon(Icons.check_rounded)),
-      findsOneWidget,
-    );
-    expect(
       find.descendant(of: row(0), matching: find.byIcon(Icons.close_rounded)),
       findsOneWidget,
     );
-    // The row is one button, so its words merge into one label; the check's
-    // word has to be in it.
+    // Exactly one status icon per row, beside the radio.
     expect(
-      find.bySemanticsLabel(RegExp(l10n.playerSourceReachable)),
+      find.descendant(
+        of: row(0),
+        matching: find.byIcon(Icons.radio_button_unchecked_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row(0), matching: find.byIcon(Icons.check_rounded)),
+      findsNothing,
+    );
+    // The row is one button, so its words merge into one label; the
+    // failed word has to be in it.
+    expect(
+      find.bySemanticsLabel(RegExp(l10n.playerSourceUnplayable)),
       findsOneWidget,
       reason: 'a screen reader still hears the word',
     );
+  });
+
+  // b130: the facts wear pills under the name — quality, server, size,
+  // in that order — instead of being folded into the text (b128) or the
+  // text wrapping plain (b129). The name stays the plugin's label, in
+  // full at a fixed readable size, never shrunk to ~9px (b128) and never
+  // cut with '...' (standing rule).
+  group('the pills under the name', () {
+    test('quality, server and size become pills, in that order', () {
+      expect(
+        startupRowBadges(
+          const StartupRow(
+            label: 'Movies4u · Title',
+            reachability: SourceReachability.notChecked,
+            server: 'FSLv2',
+            quality: '1080p',
+            size: '8.43 GB',
+          ),
+        ),
+        <String>['1080p', 'FSLv2', '8.43 GB'],
+      );
+      // No facts at all: no pills.
+      expect(
+        startupRowBadges(
+          const StartupRow(
+            label: 'Plain label',
+            reachability: SourceReachability.notChecked,
+          ),
+        ),
+        isEmpty,
+      );
+      // A fact on its own still becomes its pill.
+      expect(
+        startupRowBadges(
+          const StartupRow(
+            label: 'Plain label',
+            reachability: SourceReachability.notChecked,
+            size: '8.43 GB',
+          ),
+        ),
+        <String>['8.43 GB'],
+      );
+    });
+
+    testWidgets('a long label shows in full at a readable size, wrapping, '
+        'never cut, pills under it', (tester) async {
+      const label =
+          'Movies4u · A Very Long Movie Title That Keeps Going And Going '
+          '1080p WEB-DL H264 AAC 5.1 [FSLv2 Server]';
+      await pump(
+        tester,
+        view(
+          rows: const <StartupRow>[
+            StartupRow(
+              label: label,
+              reachability: SourceReachability.reachable,
+              server: 'FSLv2',
+              quality: '1080p',
+              size: '8.43 GB',
+            ),
+          ],
+        ),
+        // Adapted to Fuse: landscape phone (portrait shows no screen).
+        size: _phoneLandscape,
+      );
+
+      // The whole label is on screen, not an ellipsis.
+      expect(find.text(label), findsOneWidget);
+      expect(
+        find.descendant(of: row(0), matching: find.textContaining('…')),
+        findsNothing,
+      );
+      final text = tester.widget<Text>(find.text(label));
+      expect(text.overflow, isNot(TextOverflow.ellipsis));
+      expect(text.maxLines, isNull, reason: 'no line cap: it wraps');
+      // Fixed readable size — b128 shrank this to ~9px.
+      expect(text.style?.fontSize, 14);
+      // It wraps: taller than one 15px line, and it fits inside the row.
+      final rowRect = tester.getRect(row(0));
+      final textRect = tester.getRect(find.text(label));
+      expect(textRect.height, greaterThan(21));
+      expect(textRect.left, greaterThanOrEqualTo(rowRect.left));
+      expect(textRect.right, lessThanOrEqualTo(rowRect.right));
+      // And the facts wear pills under the name, in order.
+      expect(find.text('1080p'), findsOneWidget);
+      expect(find.text('FSLv2'), findsOneWidget);
+      expect(find.text('8.43 GB'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('1080p')).dy,
+        greaterThan(textRect.top),
+        reason: 'the pills sit under the name',
+      );
+    });
+
+    testWidgets('a row with no facts wears no pills', (tester) async {
+      await pump(tester, view(rows: _rows(1)));
+
+      expect(find.byType(Wrap), findsNothing);
+    });
+
+    testWidgets('a short label stays on one line', (tester) async {
+      // Pumped at desktop width: the test font's glyphs run far wider
+      // than the phone's, so the full reference label needs two lines
+      // at phone size under test (one line on a real phone). The point
+      // here is the layout: a label that fits stays on one line.
+      const label = 'HubCloud [FSLv2] - 1080 [1.9GB]';
+      await pump(
+        tester,
+        view(
+          rows: const <StartupRow>[
+            StartupRow(
+              label: label,
+              reachability: SourceReachability.reachable,
+            ),
+          ],
+        ),
+      );
+
+      expect(find.text(label), findsOneWidget);
+      final text = tester.widget<Text>(find.text(label));
+      expect(text.style?.fontSize, 14);
+      // One 15px line, plus the row's vertical padding.
+      expect(tester.getSize(find.text(label)).height, lessThanOrEqualTo(22));
+      expect(tester.getSize(row(0)).height, lessThan(50));
+    });
+
+    testWidgets('the current row wears the green border and tint, the '
+        'rest stay plain', (tester) async {
+      await pump(tester, view(rows: _rows(3), currentIndex: 1));
+
+      BoxDecoration rowBox(int index) =>
+          tester
+                  .widget<DecoratedBox>(
+                    find.descendant(
+                      of: row(index),
+                      matching: find.byWidgetPredicate(
+                        (w) =>
+                            w is DecoratedBox &&
+                            w.decoration is BoxDecoration &&
+                            (w.decoration as BoxDecoration).border is Border,
+                      ),
+                    ),
+                  )
+                  .decoration
+              as BoxDecoration;
+
+      final selected = rowBox(1);
+      expect((selected.border as Border).top.color, Colors.green.shade300);
+      expect(selected.color, Colors.green.withValues(alpha: 0.10));
+      for (final i in <int>[0, 2]) {
+        final plain = rowBox(i);
+        expect((plain.border as Border).top.color, Colors.transparent);
+        expect(plain.color, Colors.transparent);
+      }
+    });
+  });
+
+  // b129: the source name under the title wraps at a readable size too —
+  // b128 cut it to one line with '...'.
+  testWidgets('a long source name under the title wraps in full, never '
+      'cut', (tester) async {
+    const name =
+        'Movies4u · Movies4u HubCloud [FSLv2 (Cloudflare R2)] NF WEB-DL '
+        'DDP5 X264 [8.43 GB] · 1080p';
+    await pump(
+      tester,
+      view(rows: _rows(1), sourceName: name),
+      // Adapted to Fuse: landscape phone (portrait shows no screen).
+      size: _phoneLandscape,
+    );
+
+    expect(find.text(name), findsOneWidget);
+    final text = tester.widget<Text>(find.text(name));
+    expect(text.overflow, isNot(TextOverflow.ellipsis));
+    expect(
+      text.maxLines,
+      4,
+      reason:
+          'wraps, capped so the column stays '
+          'bounded — no outer scroll view (it would break double-tap)',
+    );
+    expect(text.style?.fontSize, 13);
+    expect(tester.getSize(find.text(name)).height, greaterThan(21));
   });
 
   // With the list up its rows say what is happening, so the screen passes no
@@ -472,7 +860,10 @@ void main() {
         .position
         .pixels;
 
-    testWidgets('follows the current row, second from the top', (tester) async {
+    // b129: rows are variable height now (long names wrap), so the follow
+    // is measured, not arithmetic — the current row lands near the top,
+    // about one row below it, with the row before it still in view.
+    testWidgets('follows the current row, near the top', (tester) async {
       final rows = _rows(20);
       await pump(tester, view(rows: rows, currentIndex: 0));
       expect(scrollOffset(tester), 0);
@@ -480,8 +871,12 @@ void main() {
       await pump(tester, view(rows: rows, currentIndex: 10));
       await tester.pump(const Duration(milliseconds: 400));
 
-      final rowHeight = tester.getSize(row(10)).height;
-      expect(rowTopInList(tester, 10), moreOrLessEquals(rowHeight));
+      final top = rowTopInList(tester, 10);
+      expect(top, greaterThan(0));
+      // Near the top: ensureVisible alignment 0.2 of the (b131 taller)
+      // list, so the previous row stays in view above it.
+      expect(top, lessThan(tester.getSize(find.byType(ListView)).height * 0.3));
+      expect(rowTopInList(tester, 9), lessThan(top));
     });
 
     // The old overlay re-scrolled on every rebuild, so a status landing on any

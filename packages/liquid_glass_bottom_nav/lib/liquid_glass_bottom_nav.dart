@@ -150,6 +150,25 @@ class LiquidGlassNavBar extends StatefulWidget {
   /// Inset padding (default is 16.0)
   final double insets;
 
+  /// b128 scroll-shrink nav (user 2026-12-05: "scroll down karte
+  /// navigation chota, upar pe AniBee ka tarha banado"): the
+  /// shrink-morph bar height, was hardcoded 63. The morph animates
+  /// 63 -> 52, so height is a parameter; bubble geometry derives
+  /// from the effective height (see [effectivePillHeight]).
+  /// Defaults to the stock height so existing callers are unchanged.
+  final double height;
+
+  /// b128: hide labels in the shrunk nav state (icons only).
+  /// Defaults to true (stock behavior). Composes with
+  /// [labelFraction]: labels render only when this is true, scaled
+  /// by the fraction.
+  final bool showLabels;
+
+  /// b128: resting-bubble color override. Null keeps Fuse's
+  /// Zenith-style bubble (the accent at 14% in both modes); the
+  /// shrunk nav passes a stronger soft accent tint.
+  final Color? bubbleColor;
+
   /// Corner radius of the floating capsule. Defaults to 34.0, which — at the
   /// 63 pt expanded pill height — renders as a full stadium/pill shape. Lower
   /// values produce a squarer capsule; the active tab bubble follows the same
@@ -215,6 +234,51 @@ class LiquidGlassNavBar extends StatefulWidget {
       (expandedPillHeight - collapsedPillHeight) *
           labelFraction.clamp(0.0, 1.0);
 
+  /// b128 scroll-shrink: the shrunk pill height the morph animates
+  /// [height] down to (63 -> 52). Mirrors
+  /// `CustomBottomNavBar.shrunkPillHeight` in the app.
+  static const double shrunkPillHeight = 52.0;
+
+  /// The height the pill is actually drawn at: the smaller of the
+  /// b128 shrink-morph [height] and the Nuvio [labelFraction] height
+  /// ([pillHeightFor]). The two collapses compose instead of
+  /// stacking — shrunk-only draws 52, label-collapsed-only draws 47
+  /// (39 compact), both together draw 47, neither draws 63. The
+  /// app's rim uses the same helper so it stays on the pill's edge.
+  static double effectivePillHeight({
+    required double height,
+    required double labelFraction,
+    bool compactSize = false,
+  }) {
+    final fractionHeight = pillHeightFor(
+      labelFraction,
+      compactSize: compactSize,
+    );
+    return height < fractionHeight ? height : fractionHeight;
+  }
+
+  /// The pill's side margin: [insets] (halved under 360 px) plus
+  /// Nuvio's label-collapse narrowing (+30 pt as the labels hide).
+  /// The narrowing yields as the b128 shrink morph takes over —
+  /// [height] falling 63 -> 52 is the morph position, and the shrink
+  /// margin (insets growing to 60 in the app) already narrows the
+  /// pill further than the label collapse does, so adding both
+  /// would double-shrink it. Collapsed-only: 19 + 30 = 49.
+  /// Shrunk-only: 60. Both: 60. The app's rim uses the same helper.
+  static double horizontalMarginFor({
+    required double insets,
+    required double height,
+    required double labelFraction,
+    required double screenWidth,
+  }) {
+    final baseMargin = screenWidth < 360 ? insets / 2 : insets;
+    final shrinkT = ((expandedPillHeight - height) /
+            (expandedPillHeight - shrunkPillHeight))
+        .clamp(0.0, 1.0);
+    return baseMargin +
+        30.0 * (1.0 - labelFraction.clamp(0.0, 1.0)) * (1.0 - shrinkT);
+  }
+
   /// Label visibility, 1 = labels fully shown, 0 = icons only. Nuvio's
   /// ADAPTIVE style: scrolling down collapses the labels (the pill narrows
   /// as they hide) and scrolling up brings them back; EXPANDED pins this
@@ -255,6 +319,9 @@ class LiquidGlassNavBar extends StatefulWidget {
     this.iconSize = 22.0,
     this.labelStyle,
     this.insets = 16.0,
+    this.height = 63.0,
+    this.showLabels = true,
+    this.bubbleColor,
     this.borderRadius = 34.0,
     this.dragRainbowBorder = false,
     this.liquidActiveBubble = true,
@@ -379,7 +446,12 @@ class _LiquidGlassNavBarState extends State<LiquidGlassNavBar>
         inactiveColor: widget.inactiveColor,
         iconSize: widget.iconSize,
         labelStyle: widget.labelStyle,
-        insets: widget.insets,
+        // b128: the legacy bar is a full-width bar, not a floating
+        // pill — its padding derives from insets as AppSpacing, so
+        // the animated pill insets (19 -> 60) would blow it up.
+        // It always takes the stock 16.
+        insets: 16.0,
+        showLabels: widget.showLabels,
       );
     }
 
@@ -388,19 +460,25 @@ class _LiquidGlassNavBarState extends State<LiquidGlassNavBar>
     final screenWidth = mediaQuery.size.width;
     // Clamped once here: the label heights and opacity below take it raw.
     final labelFraction = widget.labelFraction.clamp(0.0, 1.0);
-    // Nuvio ADAPTIVE: as the labels collapse the pill narrows — its
-    // side margins grow by the same 30 pt Nuvio's pill gains (28 → 58).
-    // At labelFraction 1 this is exactly the old margin, so the default
-    // geometry (19 pt gutters, 21 pt gap) does not move.
-    final baseMargin = screenWidth < 360 ? widget.insets / 2 : widget.insets;
-    final horizontalMargin = baseMargin + 30.0 * (1.0 - labelFraction);
-    // Nuvio: the pill also shrinks vertically as the labels collapse
-    // (65 → 48 there, 63 → 47 here — see [pillHeightFor]). Bottom-anchored
-    // (see the Positioned below), so it shrinks upward and the bottom
-    // edge never moves. COMPACT ([compactSize]) is 8 shorter still
-    // (55 / 39).
-    final pillHeight = LiquidGlassNavBar.pillHeightFor(
-      labelFraction,
+    // Side margin and height compose the Nuvio label collapse with
+    // the b128 shrink morph (see [horizontalMarginFor] /
+    // [effectivePillHeight]): at labelFraction 1 and height 63 this
+    // is exactly the old geometry (19 pt gutters, 21 pt gap), the
+    // label collapse alone narrows to 49 and shortens to 47, the
+    // shrink alone narrows to 60 and shortens to 52, and both
+    // together take the shrink margin and the collapsed height —
+    // never a double shrink. Bottom-anchored (see the Positioned
+    // below), so the pill shrinks upward and the bottom edge never
+    // moves. COMPACT ([compactSize]) is 8 shorter still (55 / 39).
+    final horizontalMargin = LiquidGlassNavBar.horizontalMarginFor(
+      insets: widget.insets,
+      height: widget.height,
+      labelFraction: labelFraction,
+      screenWidth: screenWidth,
+    );
+    final pillHeight = LiquidGlassNavBar.effectivePillHeight(
+      height: widget.height,
+      labelFraction: labelFraction,
       compactSize: widget.compactSize,
     );
     // Nuvio's compactSize: 24 pt icons (vs 28).
@@ -578,6 +656,10 @@ class _LiquidGlassNavBarState extends State<LiquidGlassNavBar>
                             // the pill at every height — 53 in the 63 pt
                             // expanded pill, 37 in the 47 pt collapsed one.
                             final normalWidth = itemWidth - 8;
+                            // The bubble keeps its 5 px inset at
+                            // every effective height (label collapse
+                            // and/or b128 shrink — see
+                            // [LiquidGlassNavBar.effectivePillHeight]).
                             final normalHeight = pillHeight - 10.0;
                             const normalTop = 5.0;
                             final normalLeft = displayIndex * itemWidth + 4.0;
@@ -585,7 +667,7 @@ class _LiquidGlassNavBarState extends State<LiquidGlassNavBar>
                             // Held state: Enlarged capsule (maintains horizontal pill shape)
                             final heldWidth = itemWidth + 16.0;
                             // Still overlaps the pill by 6 px top and
-                            // bottom at every height — 75 / 59.
+                            // bottom at every effective height.
                             final heldHeight = pillHeight + 12.0;
                             const heldTop = -6.0;
                             
@@ -657,9 +739,14 @@ class _LiquidGlassNavBarState extends State<LiquidGlassNavBar>
                                           // Zenith-style (user 2026-11-25): the resting
                                           // bubble is the accent at 14% in both modes —
                                           // build 109's dark bubble (black 0.45) is gone.
+                                          // b128: the shrunk nav overrides it with a
+                                          // stronger soft accent tint (bubbleColor).
                                           color: isDragging
                                               ? Colors.transparent
-                                              : activeColor.withValues(alpha: 0.14),
+                                              : (widget.bubbleColor ??
+                                                  activeColor.withValues(
+                                                    alpha: 0.14,
+                                                  )),
                                           borderRadius: BorderRadius.circular(widget.borderRadius),
                                           // Nuvio's nav-bar glow: a soft
                                           // accent halo under the resting
@@ -750,32 +837,38 @@ class _LiquidGlassNavBarState extends State<LiquidGlassNavBar>
                                       ),
                                     ),
                                   ),
-                                  // Nuvio ADAPTIVE: the label box shrinks
-                                  // to nothing and fades as labelFraction
-                                  // goes 1 → 0, so the icon recentres — and
-                                  // the pill itself shortens (63 → 47, the
-                                  // label stack leaving) as well as narrowing
-                                  // via the growing side margins. At fraction
-                                  // 1 this is the old layout (2 + 14).
-                                  SizedBox(height: 2 * labelFraction),
-                                  ClipRect(
-                                    child: SizedBox(
-                                      height: 14 * labelFraction,
-                                      child: Opacity(
-                                        opacity: labelFraction,
-                                        child: Text(
-                                          item.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.merge(widget.labelStyle)
-                                              .copyWith(color: color, fontWeight: widget.labelStyle?.fontWeight ?? FontWeight.w500),
+                                  // Labels compose both collapses: b128
+                                  // hides them outright in the shrunk
+                                  // state (showLabels false), and the
+                                  // Nuvio label box shrinks to nothing
+                                  // and fades as labelFraction goes
+                                  // 1 → 0, so the icon recentres — and
+                                  // the pill itself shortens (63 → 47,
+                                  // the label stack leaving) as well as
+                                  // narrowing via the growing side
+                                  // margins. At fraction 1 with labels
+                                  // shown this is the old layout (2 + 14).
+                                  if (widget.showLabels) ...[
+                                    SizedBox(height: 2 * labelFraction),
+                                    ClipRect(
+                                      child: SizedBox(
+                                        height: 14 * labelFraction,
+                                        child: Opacity(
+                                          opacity: labelFraction,
+                                          child: Text(
+                                            item.label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.merge(widget.labelStyle)
+                                                .copyWith(color: color, fontWeight: widget.labelStyle?.fontWeight ?? FontWeight.w500),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ],
                               ),
                             );
@@ -808,6 +901,9 @@ class _LegacyNavBar extends StatelessWidget {
   final TextStyle? labelStyle;
   final double insets;
 
+  /// b128: hide labels in the shrunk nav state (icons only).
+  final bool showLabels;
+
   const _LegacyNavBar({
     required this.items,
     required this.selectedIndex,
@@ -817,6 +913,7 @@ class _LegacyNavBar extends StatelessWidget {
     required this.iconSize,
     this.labelStyle,
     required this.insets,
+    this.showLabels = true,
   });
 
   @override
@@ -878,20 +975,23 @@ class _LegacyNavBar extends StatelessWidget {
                         ),
                       ),
                       SizedBox(height: insets * 0.375),
-                      Text(
-                        item.label,
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.merge(labelStyle)
-                            .copyWith(
-                              color: isActive ? themeActiveColor : themeInactiveColor,
-                              fontWeight: labelStyle?.fontWeight ?? FontWeight.w500,
-                            ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      SizedBox(height: insets * 0.625 - 2), // AppSpacing.sm - 2 = 8
+                      // b128: labels hide in the shrunk nav state.
+                      if (showLabels) ...[
+                        Text(
+                          item.label,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.merge(labelStyle)
+                              .copyWith(
+                                color: isActive ? themeActiveColor : themeInactiveColor,
+                                fontWeight: labelStyle?.fontWeight ?? FontWeight.w500,
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        SizedBox(height: insets * 0.625 - 2), // AppSpacing.sm - 2 = 8
+                      ],
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
                         height: 3,

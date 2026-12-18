@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 
 import '../../../../../core/domain/entity/multimedia_item.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
+import '../../widgets/copy_stream_link.dart';
 import '../../widgets/hotstar_player_style.dart';
 import '../../../domain/source_row_status.dart';
 import '../../../domain/stream_resolver.dart';
@@ -275,6 +276,8 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
             ),
           ),
           onTap: () => widget.onPick(index),
+          // Long-press copies the stream link (b132), without picking it.
+          onLongPress: () => copyStreamLink(context, stream.url),
         );
       },
     );

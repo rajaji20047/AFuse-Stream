@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:liquid_glass_bottom_nav/liquid_glass_bottom_nav.dart';
 import 'package:reicons/reicons.dart';
 import 'package:raja/core/icons/stremio_mark.dart';
@@ -64,6 +66,15 @@ import 'package:raja/l10n/generated/app_localizations.dart';
 /// The widget is a [Positioned] overlay: the shell must place it as a
 /// direct child of a [Stack] (see [AppScaffold]), not as a Scaffold
 /// bottomNavigationBar.
+///
+/// The package fork was also patched in b128 (see
+/// packages/liquid_glass_bottom_nav/FORK.md) with `height` /
+/// `showLabels` / `bubbleColor`, so the shell can morph the pill into
+/// the shrunk icons-only state on scroll down, like AniBee's 0.2.39
+/// nav (user 2026-12-05: "scroll down karte navigation chota, upar pe
+/// AniBee ka tarha banado"). The shrink composes with the Nuvio label
+/// collapse above — one geometry, never a double shrink (see the
+/// package's `effectivePillHeight` / `horizontalMarginFor`).
 class CustomBottomNavBar extends StatelessWidget {
   final int currentIndex;
   final void Function(int) onTap;
@@ -102,6 +113,22 @@ class CustomBottomNavBar extends StatelessWidget {
   /// glass, onSurfaceVariant on light). Nuvio's navBarDefaultIconColor.
   final Color? inactiveColorOverride;
 
+  /// b128 scroll-shrink: true while the user is scrolling down (past
+  /// the morph's halfway point) — labels hide and the selected icon
+  /// sits in a soft accent bubble. The shell only runs the morph in
+  /// the ADAPTIVE style, so EXPANDED / COMPACT stay pinned.
+  final bool shrunk;
+
+  /// The package side margin, animated 19 -> 60 by the shell as the
+  /// pill shrinks (the pill narrows and stays centered). Defaults to
+  /// the expanded 19 (Zenith's gutter).
+  final double insets;
+
+  /// The pill height, animated 63 -> 52 by the shell as it shrinks.
+  /// The package draws the smaller of this and the [labelFraction]
+  /// height, so the two collapses compose instead of stacking.
+  final double pillHeight;
+
   const CustomBottomNavBar({
     super.key,
     required this.currentIndex,
@@ -113,6 +140,9 @@ class CustomBottomNavBar extends StatelessWidget {
     this.glassEnabled = true,
     this.compactSize = false,
     this.inactiveColorOverride,
+    this.shrunk = false,
+    this.insets = _kBottomMargin,
+    this.pillHeight = _kPillHeight,
   });
 
   /// The package insets: the side margin AND the bottom offset the
@@ -130,6 +160,35 @@ class CustomBottomNavBar extends StatelessWidget {
   /// [LiquidGlassNavBar.pillHeightFor]). The rim uses the live height,
   /// not this constant, so it stays on the pill's edge while it shrinks.
   static const double _kPillHeight = 63.0;
+
+  /// b128 scroll-shrink: the compact pill height (AniBee's shrunk
+  /// pill is 48 from 56; Fuse keeps its 63 -> 52 proportion).
+  static const double shrunkPillHeight = 52.0;
+
+  /// b128 scroll-shrink: the compact pill's side margin. At 60 on a
+  /// 390 pt phone the pill is 270 wide — five icons-only tabs with
+  /// room to breathe, centered. Under 360 pt the package halves it,
+  /// as it does for the expanded margin.
+  static const double shrunkInsets = 60.0;
+
+  /// b128: the expanded pill's side margin (19, Zenith's gutter).
+  static const double expandedInsets = _kBottomMargin;
+
+  /// b128: the expanded pill's height (63).
+  static const double expandedPillHeight = _kPillHeight;
+
+  /// b128: the animated side margin for a morph position [shrinkT]
+  /// (0 = expanded, 1 = shrunk).
+  static double insetsForShrink(double shrinkT) =>
+      lerpDouble(expandedInsets, shrunkInsets, shrinkT)!;
+
+  /// b128: the animated pill height for a morph position [shrinkT].
+  static double heightForShrink(double shrinkT) =>
+      lerpDouble(expandedPillHeight, shrunkPillHeight, shrinkT)!;
+
+  /// b128: labels hide and the soft accent bubble appears past the
+  /// halfway point of the morph.
+  static bool shrunkAt(double shrinkT) => shrinkT > 0.5;
 
   /// The pill's corner radius. Zenith-style (user 2026-11-25): 34 pt —
   /// the package default, a full stadium at the 63 pt pill height,
@@ -177,6 +236,17 @@ class CustomBottomNavBar extends StatelessWidget {
     const needed = targetBottomGap - _kBottomMargin;
     return math.max(0.0, needed);
   }
+
+  /// b128: the `padding.bottom` the shell feeds the package for a
+  /// given [insets], so the pill keeps landing at [targetBottomGap]
+  /// while the insets animate 19 -> 60 in the shrink morph — the
+  /// package positions the pill at `padding.bottom + insets`, so the
+  /// padding must fall by exactly as much as the insets rise. It goes
+  /// negative when shrunk (21 − 60 = −39); a negative MediaQuery
+  /// padding is fine, the package reads it only for its Positioned
+  /// bottom (same as [hiddenNavPaddingBottom]).
+  static double navPaddingBottomForInsets(double insets) =>
+      targetBottomGap - insets;
 
   /// The `padding.bottom` the shell feeds the package on the Settings
   /// branch so the pill parks entirely below the screen bottom (build
@@ -279,6 +349,21 @@ class CustomBottomNavBar extends StatelessWidget {
     }
   }
 
+  /// b131: the parked padding for the pill's CURRENT morph state.
+  /// [hiddenNavPaddingBottom] assumed the expanded insets (19): parked
+  /// bottom = -96 + 19, top 14 px below the screen. But b128's
+  /// scroll-shrink also fired while scrolling Settings itself, growing
+  /// insets to 60 — parked bottom rose to -36 and the 52 px pill's top
+  /// peeked 16 px into view at the bottom edge (user 2026-12-12:
+  /// "setting pe navigation glich", his recording shows the pill's top
+  /// edge ghosting under the last rows). Parking must sink by the
+  /// current insets + height, so the top stays below the screen in
+  /// every morph state.
+  static double hiddenNavPaddingBottomFor({
+    required double insets,
+    required double pillHeight,
+  }) => -(insets + pillHeight + 24);
+
   @override
   Widget build(BuildContext context) {
     // v20+20 diagnostic: boot-trace marker (once per launch).
@@ -312,8 +397,20 @@ class CustomBottomNavBar extends StatelessWidget {
       glassEnabled: glassEnabled,
       compactSize: compactSize,
       // The package insets (Zenith-style: 19 — the side margin, so the
-      // screen shows beside the corners).
-      insets: _kBottomMargin,
+      // screen shows beside the corners). Animated 19 -> 60 by the
+      // shell in the b128 shrink morph.
+      insets: insets,
+      // b128 scroll-shrink: the pill narrows and shortens, labels
+      // hide past the morph's halfway point, and the selected icon
+      // sits in a soft accent bubble — the AniBee 0.2.39 look. The
+      // package composes [pillHeight] with the label fraction (the
+      // smaller height wins), so this never double-shrinks against
+      // the Nuvio collapse. Not shrunk, the bubble keeps Fuse's
+      // Zenith-style 14% accent tint (the package default here).
+      height: pillHeight,
+      showLabels: !shrunk,
+      bubbleColor:
+          shrunk ? colorScheme.primary.withValues(alpha: 0.22) : null,
       // A full stadium at the 63 pt pill (Zenith-style: 34 pt — the
       // package default, superseding build 111's 24 pt).
       borderRadius: _kPillRadius,
@@ -347,7 +444,7 @@ class CustomBottomNavBar extends StatelessWidget {
       ),
     );
     if (!clearGlass) {
-      return _rimTreatment(bar, fraction, compactSize);
+      return _rimTreatment(bar, fraction, compactSize, pillHeight, insets);
     }
     return _rimTreatment(
       Theme(
@@ -356,6 +453,8 @@ class CustomBottomNavBar extends StatelessWidget {
       ),
       fraction,
       compactSize,
+      pillHeight,
+      insets,
     );
   }
 
@@ -367,12 +466,16 @@ class CustomBottomNavBar extends StatelessWidget {
     Widget bar,
     double labelFraction,
     bool compactSize,
+    double pillHeight,
+    double insets,
   ) {
     if (!impellerSupported) return bar;
     return _NavPillRim(
       bar: bar,
       labelFraction: labelFraction,
       compactSize: compactSize,
+      pillHeight: pillHeight,
+      insets: insets,
     );
   }
 }
@@ -381,13 +484,12 @@ class CustomBottomNavBar extends StatelessWidget {
 ///
 /// A separate widget (not inline in [CustomBottomNavBar.build]) so its
 /// build reads the tweened [MediaQuery] padding itself: the shell feeds
-/// the pill a padding that glides from [CustomBottomNavBar
-/// .navPaddingBottom] to [CustomBottomNavBar.hiddenNavPaddingBottom]
-/// on the Settings branch, and [CustomBottomNavBar] is passed to the
-/// tween as a cached `child` — its own build does not re-run per frame.
-/// This widget is a MediaQuery dependent, so it rebuilds on every frame
-/// of the glide and the rim sinks with the pill instead of lingering
-/// where it was.
+/// the pill a padding that glides from
+/// [CustomBottomNavBar.navPaddingBottomForInsets] to
+/// [CustomBottomNavBar.hiddenNavPaddingBottomFor] on the Settings
+/// branch. This widget is a MediaQuery dependent, so it rebuilds on
+/// every frame of the glide and the rim sinks with the pill instead of
+/// lingering where it was.
 ///
 /// Children, in paint order: the package bar itself (icons, labels,
 /// glass — untouched), then the rim (above the glass so it reads on
@@ -399,28 +501,42 @@ class _NavPillRim extends StatelessWidget {
     required this.bar,
     required this.labelFraction,
     required this.compactSize,
+    required this.pillHeight,
+    required this.insets,
   });
 
   final Widget bar;
 
-  /// The label fraction the pill is drawn at — the rim narrows with the
-  /// pill as the labels collapse (same +30 pt as the package).
+  /// The label fraction the pill is drawn at — the rim narrows with
+  /// the pill as the labels collapse, yielding to the shrink margin
+  /// as the morph takes over (same formula as the package).
   final double labelFraction;
 
   /// Nuvio's compactSize — the rim is 8 shorter with it, like the pill.
   final bool compactSize;
 
+  /// The shrink-morph pill height this frame (63 expanded, 52 shrunk).
+  /// The rim draws the package's effective height — the smaller of
+  /// this and the [labelFraction] height — so it tracks both
+  /// collapses, not a fixed 63.
+  final double pillHeight;
+
+  /// The pill side margin this frame (19 expanded, 60 shrunk).
+  final double insets;
+
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.sizeOf(context).width;
-    // The package's side margin: insets, or half that under 360 px —
-    // plus the collapse narrowing, so the rim stays on the pill's edge
-    // while it shrinks.
-    final horizontalMargin =
-        (screenWidth < 360
-            ? CustomBottomNavBar._kBottomMargin / 2
-            : CustomBottomNavBar._kBottomMargin) +
-        30.0 * (1.0 - labelFraction.clamp(0.0, 1.0));
+    // The package's side margin, from the same composition formula
+    // the package itself uses — insets (halved under 360 px) plus the
+    // label-collapse narrowing, which yields as the shrink margin
+    // grows, so the rim stays on the pill's edge in both collapses.
+    final horizontalMargin = LiquidGlassNavBar.horizontalMarginFor(
+      insets: insets,
+      height: pillHeight,
+      labelFraction: labelFraction,
+      screenWidth: screenWidth,
+    );
     // The shell's park tween drives padding.bottom, so the rim sinks
     // with the pill instead of lingering where it was.
     final edgePadding = MediaQuery.paddingOf(context).bottom;
@@ -438,12 +554,15 @@ class _NavPillRim extends StatelessWidget {
           Positioned(
             left: horizontalMargin,
             right: horizontalMargin,
-            bottom: edgePadding + CustomBottomNavBar._kBottomMargin,
-            // The live pill height (63 expanded, 47 collapsed; 55 / 39
-            // compact) — a fixed 63 here would outline a taller box than
-            // the shrunken pill.
-            height: LiquidGlassNavBar.pillHeightFor(
-              labelFraction,
+            bottom: edgePadding + insets,
+            // The live pill height — the smaller of the shrink-morph
+            // height (63 -> 52) and the label-fraction height (63
+            // expanded, 47 collapsed; 55 / 39 compact), exactly as
+            // the package draws it. A fixed 63 here would outline a
+            // taller box than the shrunken pill.
+            height: LiquidGlassNavBar.effectivePillHeight(
+              height: pillHeight,
+              labelFraction: labelFraction,
               compactSize: compactSize,
             ),
             child: IgnorePointer(
@@ -474,3 +593,21 @@ class _NavPillRim extends StatelessWidget {
 /// plain brightness check covers both without a new theme flag. Dark
 /// themes are already clear.
 bool clearNavGlassFor(ThemeData theme) => theme.brightness == Brightness.light;
+
+/// Scroll-shrink decision (pure — unit-tested). b128, ported from
+/// AniBee's `navShrunkForScroll` (0.2.39, phone-approved): shrink
+/// IMMEDIATELY when downward (reverse) scrolling begins — the only
+/// threshold is a few px past the top, just enough to ignore
+/// bounce/jitter at pixels ~0 — and expand immediately on forward
+/// scroll or back near the top. The decision is direction-based, so it
+/// cannot flicker mid-scroll.
+bool navShrunkForScroll({
+  required bool current,
+  required ScrollDirection direction,
+  required double pixels,
+}) {
+  if (pixels <= 8) return false;
+  if (direction == ScrollDirection.reverse) return true;
+  if (direction == ScrollDirection.forward) return false;
+  return current;
+}

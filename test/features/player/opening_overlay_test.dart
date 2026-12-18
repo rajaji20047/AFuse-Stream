@@ -137,6 +137,22 @@ void main() {
             sawRows = true;
           }
         }
+        // The first row is a ~360-char name wrapping to many lines (b129;
+        // b130 pills add a line), so the second row starts past the
+        // viewport and the cache: scroll it into view before asking
+        // whether it laid out.
+        if (!sawRows) {
+          final list = find.ancestor(
+            of: find.byKey(PlayerStartupView.rowKey(0)),
+            matching: find.byType(Scrollable),
+          );
+          final position = tester.state<ScrollableState>(list).position;
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(tester.takeException(), isNull);
+          sawRows =
+              find.byKey(PlayerStartupView.rowKey(1)).evaluate().isNotEmpty;
+        }
         expect(
           sawRows,
           isTrue,

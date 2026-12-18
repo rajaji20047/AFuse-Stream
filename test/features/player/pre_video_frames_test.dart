@@ -480,6 +480,19 @@ void main() {
   // The race only checks the top three. A row picked from past them used to
   // open with its reachability column blank for good; now it is checked
   // while it opens, without holding the open up.
+  /// Brings the last row into view before tapping it: the list only fits
+  /// three pill rows in its 220px window, so row 4 starts off-screen. A
+  /// drag leaves the fling still settling under test — the row peeks in
+  /// but its centre stays under the clip and the tap misses it — so this
+  /// jumps straight to the end instead.
+  Future<void> scrollListToEnd(WidgetTester tester) async {
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+  }
+
   testWidgets(
     'a row picked from past the top three is checked while it opens',
     variant: texturePlatform,
@@ -522,6 +535,9 @@ void main() {
           reason: 'past the top three, so the race never asked',
         );
 
+        // Row 4 sits past the list's viewport: scroll it into view first,
+        // the way a viewer would (b130: rows are taller with pills).
+        await scrollListToEnd(tester);
         await tester.tap(find.byKey(PlayerStartupView.rowKey(4)));
         await settle(tester);
 
@@ -530,13 +546,37 @@ void main() {
           'https://cdn.test/four.mkv',
           reason: 'the check runs alongside the open, not in front of it',
         );
-        expect(inRow(4, l10n.playerSourceChecking), findsOneWidget);
-        expect(inRow(4, l10n.playerSourceOpening), findsOneWidget);
+        // b128: one status per row, heard not read — the row being opened
+        // wears the spinner, and the word is its semantic label. The
+        // check's own word is not a second column any more.
+        expect(
+          find.descendant(
+            of: find.byKey(PlayerStartupView.rowKey(4)),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+          reason: 'the row being opened shows it is resolving',
+        );
+        expect(
+          find.bySemanticsLabel(RegExp(l10n.playerSourceOpening)),
+          findsOneWidget,
+          reason: 'a screen reader hears the row is opening',
+        );
 
         fourAnswers.complete();
         await settle(tester);
 
-        expect(inRow(4, l10n.playerSourceReachable), findsOneWidget);
+        // The check has answered healthy; the row is still opening, so
+        // the spinner stays — play state wins while it opens — and the
+        // engine is still on the picked source.
+        expect(openedUri(engine), 'https://cdn.test/four.mkv');
+        expect(
+          find.descendant(
+            of: find.byKey(PlayerStartupView.rowKey(4)),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
 
         await tester.pumpWidget(const SizedBox());
       }, () => client);
@@ -567,11 +607,6 @@ void main() {
     await settle(tester);
   }
 
-  Finder rowText(int index, String text) => find.descendant(
-    of: find.byKey(PlayerStartupView.rowKey(index)),
-    matching: find.text(text),
-  );
-
   testWidgets(
     'a picked row the check finds unreachable is abandoned for one it '
     'vouched for',
@@ -585,6 +620,9 @@ void main() {
         await pumpFive(tester);
         expect(openedUri(engine), 'https://cdn.test/zero.mkv');
 
+        // Row 4 sits past the list's viewport: scroll it into view first,
+        // the way a viewer would (b130: rows are taller with pills).
+        await scrollListToEnd(tester);
         await tester.tap(find.byKey(PlayerStartupView.rowKey(4)));
         await settle(tester);
 
@@ -593,8 +631,22 @@ void main() {
           'https://cdn.test/zero.mkv',
           reason: 'back to a source the check vouched for, not on to Three',
         );
-        expect(rowText(4, l10n.unknown), findsOneWidget);
-        expect(rowText(4, l10n.playerSourceUnplayable), findsOneWidget);
+        // b128: one status per row, heard not read — the failed row wears
+        // the red cross, and the word is its semantic label. The check's
+        // "Unknown" word is not a second column any more.
+        expect(
+          find.descendant(
+            of: find.byKey(PlayerStartupView.rowKey(4)),
+            matching: find.byIcon(Icons.close_rounded),
+          ),
+          findsOneWidget,
+          reason: 'the failed row wears the red cross',
+        );
+        expect(
+          find.bySemanticsLabel(RegExp(l10n.playerSourceUnplayable)),
+          findsOneWidget,
+          reason: 'a screen reader hears the row would not play',
+        );
         expect(
           find.text('Four · ${l10n.playerReasonNoAnswer}'),
           findsOneWidget,
@@ -607,7 +659,18 @@ void main() {
         await settle(tester);
 
         expect(openedUri(engine), 'https://cdn.test/four.mkv');
-        expect(rowText(4, l10n.playerSourceOpening), findsOneWidget);
+        // b128: the row being opened wears the spinner, heard not read.
+        expect(
+          find.descendant(
+            of: find.byKey(PlayerStartupView.rowKey(4)),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(RegExp(l10n.playerSourceOpening)),
+          findsOneWidget,
+        );
 
         await tester.pumpWidget(const SizedBox());
       }, refusingFour);
@@ -624,6 +687,9 @@ void main() {
 
       await http.runWithClient(() async {
         await pumpFive(tester);
+        // Row 4 sits past the list's viewport: scroll it into view first,
+        // the way a viewer would (b130: rows are taller with pills).
+        await scrollListToEnd(tester);
         await tester.tap(find.byKey(PlayerStartupView.rowKey(4)));
         await settle(tester);
         expect(openedUri(engine), 'https://cdn.test/four.mkv');

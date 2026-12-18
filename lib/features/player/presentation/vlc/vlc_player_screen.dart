@@ -7575,6 +7575,9 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         for (var i = 0; i < sources.length; i++)
           StartupRow(
             label: sourceRowLabel(sources[i]),
+            streamUrl: sources[i].url,
+            server: sourceServer(sources[i]),
+            quality: sourceQualityLabel(sources[i]),
             size: sourceSizeLabel(sources[i]),
             reachability: sourceReachabilityOf(
               sources[i],
